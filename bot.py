@@ -1,1188 +1,752 @@
-
 """
 SUPREME CRYPTO + GOLD SIGNAL BOT
-Version: 5.1
-Signal-only Telegram alerts.
-NO automatic trading or order placement.
-Python 3.11+
+Version: 6.0
+Signal-only: sends alerts to Telegram. NEVER places trades or orders.
+
+Required GitHub Secrets:
+  TELEGRAM_BOT_TOKEN
+  TELEGRAM_CHAT_ID
+  TWELVEDATA_API_KEY
+
+Optional:
+  ENABLE_GOLD=true
+  ENABLE_CRYPTO=true
+  MIN_SIGNAL_SCORE=72
+  TELEGRAM_TEST_MODE=false
 """
 
 import os
-import time
+import io
 import json
+import time
 import logging
-from decimal import Decimal, ROUND_FLOOR, ROUND_CEILING, ROUND_HALF_UP
 from datetime import datetime, timezone, timedelta
+from decimal import Decimal, ROUND_HALF_UP
 
 import requests
-import pandas as pd
 import numpy as np
+import pandas as pd
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import matplotlib.dates as mdates
 
 
-# =====================================================
-# CONFIGURATION
-# =====================================================
+# ----------------------------- SETTINGS -----------------------------
 
-BOT_VERSION = "5.1"
-
-TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
-TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
-TWELVEDATA_API_KEY = os.getenv("TWELVEDATA_API_KEY", "")
+BOT_VERSION = "6.0"
+TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+TWELVEDATA_API_KEY = os.getenv("TWELVEDATA_API_KEY", "").strip()
 
 SL_TZ = timezone(timedelta(hours=5, minutes=30))
-
 STATE_FILE = "bot_state.json"
 
+ENABLE_GOLD = os.getenv("ENABLE_GOLD", "true").lower() == "true"
+ENABLE_CRYPTO = os.getenv("ENABLE_CRYPTO", "true").lower() == "true"
+TELEGRAM_TEST_MODE = os.getenv("TELEGRAM_TEST_MODE", "false").lower() == "true"
+MIN_SIGNAL_SCORE = int(os.getenv("MIN_SIGNAL_SCORE", "72"))
+
+REQUEST_TIMEOUT = 20
+MIN_CANDLES = 220
+MAX_ENTRY_DRIFT_PCT = 0.0035  # Reject if live price is >0.35% away from trigger close.
+RISK_ATR_MULTIPLIER = 1.5
+
+CRYPTO_MARKETS = [
+    {"symbol": "BTC-USDT-SWAP", "binance": "BTCUSDT", "label": "BTC/USDT"},
+    {"symbol": "ETH-USDT-SWAP", "binance": "ETHUSDT", "label": "ETH/USDT"},
+    {"symbol": "XRP-USDT-SWAP", "binance": "XRPUSDT", "label": "XRP/USDT"},
+]
+TIMEFRAMES = ["1d", "1h", "15m", "5m"]
+BINANCE_INTERVALS = {"1d": "1d", "1h": "1h", "15m": "15m", "5m": "5m"}
+OKX_INTERVALS = {"1d": "1D", "1h": "1H", "15m": "15m", "5m": "5m"}
+BYBIT_INTERVALS = {"1d": "D", "1h": "60", "15m": "15", "5m": "5"}
+
+BINANCE_URL = "https://fapi.binance.com"
 OKX_URL = "https://www.okx.com"
 BYBIT_URL = "https://api.bybit.com"
-BINANCE_URL = "https://fapi.binance.com"
-
-CRYPTO_SYMBOLS = [
-    "XRP-USDT-SWAP",
-    "BTC-USDT-SWAP",
-    "ETH-USDT-SWAP"
-]
-
-CRYPTO_TIMEFRAMES = ["1d", "1h", "15m", "5m"]
-
-MIN_SCORE = 7
-MAX_ENTRY_DRIFT_ATR = 0.50
-MAX_ENTRY_DRIFT_PCT = 0.003
-
-RISK_ATR_MULTIPLIER = 1.5
+TWELVEDATA_URL = "https://api.twelvedata.com/time_series"
 
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s | %(levelname)s | %(message)s"
 )
+log = logging.getLogger("supreme-signal-bot")
 
-log = logging.getLogger("SUPREME-BOT")
-
-session = requests.Session()
-session.headers.update({
-    "User-Agent": "SupremeSignalBot/5.1"
-})
+SESSION = requests.Session()
+SESSION.headers.update({"User-Agent": f"SupremeSignalBot/{BOT_VERSION}"})
 
 
-# =====================================================
-# TIME
-# =====================================================
+# ----------------------------- COMMON HELPERS -----------------------------
+
+def now_utc():
+    return datetime.now(timezone.utc)
+
 
 def now_slt():
-    return datetime.now(timezone.utc).astimezone(SL_TZ)
+    return datetime.now(SL_TZ)
 
 
-def format_slt(value):
-    try:
-        if isinstance(value, (int, float)):
-            value = datetime.fromtimestamp(
-                float(value) / 1000,
-                tz=timezone.utc
-            )
-        elif isinstance(value, str):
-            value = pd.to_datetime(value, utc=True).to_pydatetime()
-
-        if value.tzinfo is None:
-            value = value.replace(tzinfo=timezone.utc)
-
-        return value.astimezone(SL_TZ).strftime(
-            "%Y-%m-%d %H:%M:%S SLT"
-        )
-    except Exception:
-        return str(value)
+def fmt_time(value=None):
+    value = value or now_slt()
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(SL_TZ).strftime("%I:%M:%S %p")
 
 
-# =====================================================
-# HTTP
-# =====================================================
-
-def get_json(url, params=None):
-    try:
-        response = session.get(
-            url,
-            params=params,
-            timeout=25
-        )
-
-        if not response.ok:
-            log.warning(
-                "GET HTTP %s | %s | response=%s",
-                response.status_code,
-                url,
-                response.text[:500]
-            )
-            return None
-
-        try:
-            return response.json()
-        except ValueError:
-            log.warning(
-                "GET returned non-JSON response | %s | response=%s",
-                url,
-                response.text[:500]
-            )
-            return None
-
-    except requests.RequestException as exc:
-        log.warning("GET request failed: %s | %s", url, exc)
-        return None
+def fmt_price(value, market):
+    value = float(value)
+    if market == "GOLD":
+        return f"{value:,.2f}"
+    if value >= 1000:
+        return f"{value:,.2f}"
+    if value >= 1:
+        return f"{value:.4f}"
+    return f"{value:.6f}"
 
 
-def post_json(url, data):
-    try:
-        response = session.post(
-            url,
-            json=data,
-            timeout=25
-        )
+def http_get(url, params=None):
+    response = SESSION.get(url, params=params, timeout=REQUEST_TIMEOUT)
+    response.raise_for_status()
+    return response.json()
 
-        try:
-            payload = response.json()
-        except ValueError:
-            payload = {
-                "ok": False,
-                "http_status": response.status_code,
-                "description": response.text[:500]
-            }
-
-        if not response.ok:
-            log.error(
-                "POST HTTP %s | response=%s",
-                response.status_code,
-                str(payload)[:700]
-            )
-
-        return payload
-
-    except requests.RequestException as exc:
-        log.error("POST request failed: %s", exc)
-        return None
-
-
-# =====================================================
-# STATE / DUPLICATE PROTECTION
-# =====================================================
 
 def load_state():
     try:
         with open(STATE_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
-        return data if isinstance(data, dict) else {}
-    except Exception:
+            return data if isinstance(data, dict) else {}
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
         return {}
 
 
 def save_state(state):
-    try:
-        temp_file = STATE_FILE + ".tmp"
-
-        with open(temp_file, "w", encoding="utf-8") as f:
-            json.dump(state, f, indent=2)
-
-        os.replace(temp_file, STATE_FILE)
-
-    except Exception as exc:
-        log.error("State save failed: %s", exc)
+    with open(STATE_FILE, "w", encoding="utf-8") as f:
+        json.dump(state, f, indent=2, sort_keys=True)
 
 
-# =====================================================
-# TELEGRAM
-# =====================================================
-
-def send_telegram(message):
+def send_telegram_message(text):
     if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
-        log.error(
-            "Telegram credentials missing: "
-            "check TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID GitHub Secrets"
-        )
+        log.error("Missing TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID.")
+        return False
+    url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
+    payload = {
+        "chat_id": TELEGRAM_CHAT_ID,
+        "text": text,
+        "disable_web_page_preview": True,
+    }
+    try:
+        r = SESSION.post(url, data=payload, timeout=REQUEST_TIMEOUT)
+        r.raise_for_status()
+        result = r.json()
+        return bool(result.get("ok"))
+    except Exception as exc:
+        log.exception("Telegram message failed: %s", exc)
         return False
 
-    url = (
-        "https://api.telegram.org/"
-        f"bot{TELEGRAM_BOT_TOKEN}/sendMessage"
-    )
 
-    result = post_json(url, {
-        "chat_id": TELEGRAM_CHAT_ID,
-        "text": message,
-        "parse_mode": "HTML",
-        "disable_web_page_preview": True
-    })
-
-    if isinstance(result, dict) and result.get("ok") is True:
-        log.info("Telegram message sent successfully")
-        return True
-
-    if isinstance(result, dict):
-        log.error(
-            "Telegram delivery rejected: error_code=%s | description=%s",
-            result.get("error_code", result.get("http_status", "unknown")),
-            result.get("description", result)
-        )
-    else:
-        log.error(
-            "Telegram delivery failed: no valid response received. "
-            "Check network access, bot token, and Chat ID."
-        )
-
-    return False
-
-
-# =====================================================
-# CANDLE NORMALIZATION
-# =====================================================
-
-def normalize_ohlcv(rows):
-    if not rows:
-        return None
-
+def send_telegram_photo(image_bytes, caption):
+    if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
+        return False
+    url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendPhoto"
     try:
-        df = pd.DataFrame(
-            rows,
-            columns=[
-                "timestamp", "open", "high",
-                "low", "close", "volume"
-            ]
+        r = SESSION.post(
+            url,
+            data={"chat_id": TELEGRAM_CHAT_ID, "caption": caption},
+            files={"photo": ("signal_chart.png", image_bytes, "image/png")},
+            timeout=REQUEST_TIMEOUT,
         )
-
-        for col in ["open", "high", "low", "close", "volume"]:
-            df[col] = pd.to_numeric(df[col], errors="coerce")
-
-        df["timestamp"] = pd.to_datetime(
-            pd.to_numeric(df["timestamp"], errors="coerce"),
-            unit="ms",
-            utc=True
-        )
-
-        df = df.dropna(
-            subset=["timestamp", "open", "high", "low", "close"]
-        )
-
-        df["volume"] = df["volume"].fillna(0)
-
-        df = (
-            df.sort_values("timestamp")
-            .drop_duplicates("timestamp")
-            .set_index("timestamp")
-        )
-
-        return df[["open", "high", "low", "close", "volume"]]
-
+        r.raise_for_status()
+        return bool(r.json().get("ok"))
     except Exception as exc:
-        log.warning("Candle normalization error: %s", exc)
-        return None
+        log.exception("Telegram photo failed: %s", exc)
+        return False
 
 
-# =====================================================
-# EXCHANGE SYMBOL
-# =====================================================
+# ----------------------------- CANDLE DATA -----------------------------
 
-def exchange_symbol(symbol, provider):
-    if provider == "OKX":
-        if symbol.endswith("-USDT-SWAP"):
-            return symbol
-        return symbol.replace("USDT", "-USDT-SWAP")
-
-    return symbol.replace("-USDT-SWAP", "USDT")
+def frame_from_rows(rows):
+    df = pd.DataFrame(rows, columns=["timestamp", "open", "high", "low", "close", "volume"])
+    for col in ["open", "high", "low", "close", "volume"]:
+        df[col] = pd.to_numeric(df[col], errors="coerce")
+    df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True, errors="coerce")
+    df = df.dropna().drop_duplicates(subset=["timestamp"]).sort_values("timestamp")
+    return df.reset_index(drop=True)
 
 
-# =====================================================
-# OKX DATA
-# =====================================================
+def timeframe_delta(tf):
+    return {
+        "5m": timedelta(minutes=5),
+        "15m": timedelta(minutes=15),
+        "1h": timedelta(hours=1),
+        "1d": timedelta(days=1),
+    }[tf]
 
-def get_okx_klines(symbol, timeframe):
-    bars = {
-        "5m": "5m",
-        "15m": "15m",
-        "1h": "1H",
-        "1d": "1D"
-    }
 
-    if timeframe not in bars:
-        return None
+def keep_only_closed(df, tf):
+    """Remove any candle whose expected close time has not passed yet."""
+    if df.empty:
+        return df
+    cutoff = pd.Timestamp(now_utc())
+    close_times = df["timestamp"] + pd.to_timedelta(timeframe_delta(tf))
+    return df.loc[close_times <= cutoff].reset_index(drop=True)
 
-    data = get_json(
-        OKX_URL + "/api/v5/market/history-candles",
-        {
-            "instId": exchange_symbol(symbol, "OKX"),
-            "bar": bars[timeframe],
-            "limit": "300"
-        }
+
+def get_binance_frame(symbol, tf):
+    data = http_get(
+        f"{BINANCE_URL}/fapi/v1/klines",
+        {"symbol": symbol, "interval": BINANCE_INTERVALS[tf], "limit": 500},
     )
+    rows = []
+    for k in data:
+        rows.append([
+            pd.to_datetime(int(k[0]), unit="ms", utc=True),
+            k[1], k[2], k[3], k[4], k[5]
+        ])
+    return frame_from_rows(rows)
 
-    if not data or data.get("code") != "0":
-        return None
 
-    rows = data.get("data", [])
-    return normalize_ohlcv([r[:6] for r in rows][::-1])
+def get_okx_frame(inst_id, tf):
+    data = http_get(
+        f"{OKX_URL}/api/v5/market/history-candles",
+        {"instId": inst_id, "bar": OKX_INTERVALS[tf], "limit": "300"},
+    )
+    if data.get("code") != "0":
+        raise RuntimeError(f"OKX error: {data.get('msg')}")
+    rows = []
+    for k in data.get("data", []):
+        # OKX: ts, o, h, l, c, vol, volCcy, volCcyQuote, confirm
+        if len(k) > 8 and str(k[8]) != "1":
+            continue
+        rows.append([
+            pd.to_datetime(int(k[0]), unit="ms", utc=True),
+            k[1], k[2], k[3], k[4], k[5]
+        ])
+    return frame_from_rows(rows)
 
 
-# =====================================================
-# BYBIT DATA
-# =====================================================
-
-def get_bybit_klines(symbol, timeframe):
-    intervals = {
-        "5m": "5",
-        "15m": "15",
-        "1h": "60",
-        "1d": "D"
-    }
-
-    if timeframe not in intervals:
-        return None
-
-    data = get_json(
-        BYBIT_URL + "/v5/market/kline",
+def get_bybit_frame(symbol, tf):
+    data = http_get(
+        f"{BYBIT_URL}/v5/market/kline",
         {
             "category": "linear",
-            "symbol": exchange_symbol(symbol, "BYBIT"),
-            "interval": intervals[timeframe],
-            "limit": "300"
-        }
+            "symbol": symbol.replace("-", "").replace("-SWAP", ""),
+            "interval": BYBIT_INTERVALS[tf],
+            "limit": 300,
+        },
     )
-
-    if not data or data.get("retCode") != 0:
-        return None
-
-    rows = data.get("result", {}).get("list", [])
-    return normalize_ohlcv([r[:6] for r in rows][::-1])
-
-
-# =====================================================
-# BINANCE DATA
-# =====================================================
-
-def get_binance_klines(symbol, timeframe):
-    data = get_json(
-        BINANCE_URL + "/fapi/v1/klines",
-        {
-            "symbol": exchange_symbol(symbol, "BINANCE"),
-            "interval": timeframe,
-            "limit": 300
-        }
-    )
-
-    if not isinstance(data, list) or not data:
-        return None
-
-    return normalize_ohlcv([r[:6] for r in data])
+    if data.get("retCode") != 0:
+        raise RuntimeError(f"Bybit error: {data.get('retMsg')}")
+    rows = []
+    # Bybit returns newest first: startTime, open, high, low, close, volume, turnover
+    for k in data.get("result", {}).get("list", []):
+        rows.append([
+            pd.to_datetime(int(k[0]), unit="ms", utc=True),
+            k[1], k[2], k[3], k[4], k[5]
+        ])
+    return frame_from_rows(rows)
 
 
-# =====================================================
-# CRYPTO DATA - SAME EXCHANGE FOR ALL TIMEFRAMES
-# =====================================================
-
-PROVIDERS = [
-    ("OKX", get_okx_klines),
-    ("BYBIT", get_bybit_klines),
-    ("BINANCE", get_binance_klines)
-]
-
-
-def get_crypto_frames(symbol):
-    for provider_name, function in PROVIDERS:
-        frames = {}
-        success = True
-
-        for timeframe in CRYPTO_TIMEFRAMES:
-            df = function(symbol, timeframe)
-
-            if df is None or len(df) < 220:
-                success = False
-                break
-
-            frames[timeframe] = df
-
-        if success:
-            log.info("%s data source: %s", symbol, provider_name)
+def get_crypto_frames(market):
+    providers = [
+        ("BINANCE", lambda tf: get_binance_frame(market["binance"], tf)),
+        ("OKX", lambda tf: get_okx_frame(market["symbol"], tf)),
+        ("BYBIT", lambda tf: get_bybit_frame(market["binance"], tf)),
+    ]
+    errors = []
+    for provider_name, fetcher in providers:
+        try:
+            frames = {}
+            for tf in TIMEFRAMES:
+                df = keep_only_closed(fetcher(tf), tf)
+                if len(df) < MIN_CANDLES:
+                    raise RuntimeError(f"{tf}: only {len(df)} closed candles")
+                frames[tf] = add_indicators(df)
+            log.info("%s data source: %s", market["label"], provider_name)
             return frames, provider_name
-
-    log.warning("No complete exchange data for %s", symbol)
-    return None, None
-
-
-# =====================================================
-# LIVE PRICE
-# =====================================================
-
-def get_live_price(symbol, provider):
-    market = exchange_symbol(symbol, provider)
-
-    if provider == "OKX":
-        data = get_json(
-            OKX_URL + "/api/v5/market/ticker",
-            {"instId": market}
-        )
-
-        if data and data.get("code") == "0" and data.get("data"):
-            item = data["data"][0]
-            return float(item["last"]), item.get("ts", "")
-
-    elif provider == "BYBIT":
-        data = get_json(
-            BYBIT_URL + "/v5/market/tickers",
-            {"category": "linear", "symbol": market}
-        )
-
-        if data and data.get("retCode") == 0:
-            items = data.get("result", {}).get("list", [])
-            if items:
-                return float(items[0]["lastPrice"]), data.get("time", "")
-
-    elif provider == "BINANCE":
-        data = get_json(
-            BINANCE_URL + "/fapi/v1/ticker/price",
-            {"symbol": market}
-        )
-
-        if data and data.get("price"):
-            return float(data["price"]), data.get("time", "")
-
-    return None, ""
+        except Exception as exc:
+            errors.append(f"{provider_name}: {exc}")
+            log.warning("%s failed for %s: %s", provider_name, market["label"], exc)
+    raise RuntimeError("All crypto data providers failed: " + " | ".join(errors))
 
 
-# =====================================================
-# EXCHANGE PRICE TICK
-# =====================================================
+# ----------------------------- GOLD DATA -----------------------------
 
-def get_tick_size(symbol, provider):
-    market = exchange_symbol(symbol, provider)
-
-    if provider == "OKX":
-        data = get_json(
-            OKX_URL + "/api/v5/public/instruments",
-            {"instType": "SWAP", "instId": market}
-        )
-
-        if data and data.get("code") == "0" and data.get("data"):
-            return data["data"][0].get("tickSz")
-
-    elif provider == "BYBIT":
-        data = get_json(
-            BYBIT_URL + "/v5/market/instruments-info",
-            {"category": "linear", "symbol": market}
-        )
-
-        if data and data.get("retCode") == 0:
-            items = data.get("result", {}).get("list", [])
-            if items:
-                return items[0].get("priceFilter", {}).get("tickSize")
-
-    elif provider == "BINANCE":
-        data = get_json(BINANCE_URL + "/fapi/v1/exchangeInfo")
-
-        if data and isinstance(data.get("symbols"), list):
-            for item in data["symbols"]:
-                if item.get("symbol") == market:
-                    for filt in item.get("filters", []):
-                        if filt.get("filterType") == "PRICE_FILTER":
-                            return filt.get("tickSize")
-
-    return None
-
-
-def tick_round(value, tick, rounding):
-    value = Decimal(str(value))
-    tick = Decimal(str(tick))
-
-    if tick <= 0:
-        raise ValueError("Invalid tick size")
-
-    return (
-        (value / tick).to_integral_value(rounding=rounding)
-        * tick
-    )
-
-
-def price_text(value, tick):
-    tick_decimal = Decimal(str(tick))
-    rounded = tick_round(value, tick_decimal, ROUND_HALF_UP)
-    decimals = max(0, -tick_decimal.normalize().as_tuple().exponent)
-    return f"{rounded:.{decimals}f}"
-
-
-# =====================================================
-# GOLD DATA - TWELVE DATA
-# =====================================================
-
-GOLD_INTERVALS = {
-    "1d": "1day",
-    "1h": "1h",
-    "15m": "15min",
-    "5m": "5min"
-}
-
-
-def get_gold_frame(timeframe):
+def get_gold_frame(interval, tf):
     if not TWELVEDATA_API_KEY:
-        log.warning("Gold requires TWELVEDATA_API_KEY")
-        return None
-
-    interval = GOLD_INTERVALS.get(timeframe)
-
-    if not interval:
-        return None
-
-    data = get_json(
-        "https://api.twelvedata.com/time_series",
+        raise RuntimeError("Missing TWELVEDATA_API_KEY")
+    data = http_get(
+        TWELVEDATA_URL,
         {
             "symbol": "XAU/USD",
             "interval": interval,
             "outputsize": 500,
-            "apikey": TWELVEDATA_API_KEY
-        }
+            "apikey": TWELVEDATA_API_KEY,
+            "timezone": "UTC",
+        },
     )
-
-    if not data or "values" not in data:
-        log.warning("Gold %s data unavailable", timeframe)
-        return None
-
-    try:
-        df = pd.DataFrame(data["values"])
-
-        for col in ["open", "high", "low", "close"]:
-            df[col] = pd.to_numeric(df[col], errors="coerce")
-
-        if "volume" not in df.columns:
-            df["volume"] = 0
-        else:
-            df["volume"] = pd.to_numeric(
-                df["volume"], errors="coerce"
-            ).fillna(0)
-
-        df["timestamp"] = pd.to_datetime(
-            df["datetime"], utc=True, errors="coerce"
-        )
-
-        df = df.dropna(
-            subset=["timestamp", "open", "high", "low", "close"]
-        )
-
-        df = (
-            df.sort_values("timestamp")
-            .drop_duplicates("timestamp")
-            .set_index("timestamp")
-        )
-
-        return df[["open", "high", "low", "close", "volume"]]
-
-    except Exception as exc:
-        log.warning("Gold processing failed: %s", exc)
-        return None
+    if "values" not in data:
+        raise RuntimeError(f"Twelve Data: {data.get('message', data)}")
+    rows = []
+    for item in data["values"]:
+        stamp = pd.to_datetime(item["datetime"], utc=True)
+        rows.append([
+            stamp, item["open"], item["high"], item["low"], item["close"],
+            item.get("volume", 0) or 0
+        ])
+    df = frame_from_rows(rows)
+    return keep_only_closed(df, tf)
 
 
 def get_gold_frames():
+    specs = {
+        "1d": "1day",
+        "1h": "1h",
+        "15m": "15min",
+        "5m": "5min",
+    }
     frames = {}
-
-    for timeframe in ["1d", "1h", "15m", "5m"]:
-        df = get_gold_frame(timeframe)
-
-        if df is None or len(df) < 220:
-            log.warning("Gold skipped: insufficient %s candles", timeframe)
-            return None
-
-        frames[timeframe] = df
-
-    return frames
+    for tf, interval in specs.items():
+        df = get_gold_frame(interval, tf)
+        if len(df) < MIN_CANDLES:
+            raise RuntimeError(f"Gold {tf}: only {len(df)} closed candles")
+        frames[tf] = add_indicators(df)
+        time.sleep(0.25)
+    return frames, "TWELVE DATA"
 
 
-# =====================================================
-# INDICATORS
-# =====================================================
+# ----------------------------- INDICATORS -----------------------------
 
-def add_indicators(df):
-    df = df.copy()
+def ema(series, period):
+    return series.ewm(span=period, adjust=False).mean()
 
-    close = df["close"]
 
-    df["ema20"] = close.ewm(span=20, adjust=False).mean()
-    df["ema50"] = close.ewm(span=50, adjust=False).mean()
-    df["ema200"] = close.ewm(span=200, adjust=False).mean()
+def rsi(series, period=14):
+    delta = series.diff()
+    gain = delta.clip(lower=0).ewm(alpha=1 / period, adjust=False).mean()
+    loss = (-delta.clip(upper=0)).ewm(alpha=1 / period, adjust=False).mean()
+    rs = gain / loss.replace(0, np.nan)
+    result = 100 - (100 / (1 + rs))
+    return result.fillna(50)
 
-    delta = close.diff()
 
-    gain = delta.clip(lower=0)
-    loss = -delta.clip(upper=0)
-
-    avg_gain = gain.ewm(
-        alpha=1 / 14,
-        min_periods=14,
-        adjust=False
-    ).mean()
-
-    avg_loss = loss.ewm(
-        alpha=1 / 14,
-        min_periods=14,
-        adjust=False
-    ).mean()
-
-    rs = avg_gain / avg_loss.replace(0, np.nan)
-
-    df["rsi"] = 100 - (100 / (1 + rs))
-
-    df.loc[(avg_loss == 0) & (avg_gain > 0), "rsi"] = 100
-    df.loc[(avg_loss == 0) & (avg_gain == 0), "rsi"] = 50
-
-    ema12 = close.ewm(span=12, adjust=False).mean()
-    ema26 = close.ewm(span=26, adjust=False).mean()
-
-    df["macd"] = ema12 - ema26
-    df["macd_signal"] = df["macd"].ewm(
-        span=9, adjust=False
-    ).mean()
-
-    previous_close = close.shift(1)
-
+def atr(df, period=14):
+    previous_close = df["close"].shift(1)
     tr = pd.concat([
         df["high"] - df["low"],
         (df["high"] - previous_close).abs(),
-        (df["low"] - previous_close).abs()
+        (df["low"] - previous_close).abs(),
     ], axis=1).max(axis=1)
-
-    df["atr"] = tr.ewm(
-        alpha=1 / 14,
-        adjust=False
-    ).mean()
-
-    df["volume_avg"] = df["volume"].rolling(20).mean()
-
-    return df
+    return tr.ewm(alpha=1 / period, adjust=False).mean()
 
 
-# =====================================================
-# BULLISH / BEARISH SCORING
-# =====================================================
-
-def timeframe_score(df):
-    """
-    Separate bullish and bearish scoring.
-    Never convert a weak bullish score into a SELL automatically.
-    """
-
-    if df is None or len(df) < 220:
-        return None
-
-    try:
-        df = add_indicators(df)
-
-        # Last completed candle
-        row = df.iloc[-2]
-
-        required = [
-            "close", "ema20", "ema50", "ema200",
-            "rsi", "macd", "macd_signal"
-        ]
-
-        if row[required].isna().any():
-            return None
-
-        price = float(row["close"])
-        bullish = 0
-        bearish = 0
-
-        # Trend
-        if price > row["ema20"]:
-            bullish += 1
-        elif price < row["ema20"]:
-            bearish += 1
-
-        if price > row["ema50"]:
-            bullish += 1
-        elif price < row["ema50"]:
-            bearish += 1
-
-        if price > row["ema200"]:
-            bullish += 1
-        elif price < row["ema200"]:
-            bearish += 1
-
-        if row["ema20"] > row["ema50"]:
-            bullish += 1
-        elif row["ema20"] < row["ema50"]:
-            bearish += 1
-
-        # MACD
-        if row["macd"] > row["macd_signal"]:
-            bullish += 1
-        elif row["macd"] < row["macd_signal"]:
-            bearish += 1
-
-        # RSI
-        rsi = float(row["rsi"])
-
-        if 50 < rsi < 70:
-            bullish += 1
-        elif 30 < rsi < 50:
-            bearish += 1
-
-        # Extreme RSI blocks chasing an entry.
-        if rsi >= 75:
-            bullish = min(bullish, 3)
-
-        if rsi <= 25:
-            bearish = min(bearish, 3)
-
-        if bullish >= 4 and bullish > bearish:
-            direction = "BUY"
-        elif bearish >= 4 and bearish > bullish:
-            direction = "SELL"
-        else:
-            direction = "NEUTRAL"
-
-        return {
-            "direction": direction,
-            "bullish": bullish,
-            "bearish": bearish,
-            "rsi": rsi,
-            "atr": float(row["atr"]),
-            "candle": row.name,
-            "close": price
-        }
-
-    except Exception as exc:
-        log.warning("Scoring error: %s", exc)
-        return None
+def adx(df, period=14):
+    up = df["high"].diff()
+    down = -df["low"].diff()
+    plus_dm = pd.Series(np.where((up > down) & (up > 0), up, 0.0), index=df.index)
+    minus_dm = pd.Series(np.where((down > up) & (down > 0), down, 0.0), index=df.index)
+    a = atr(df, period).replace(0, np.nan)
+    plus_di = 100 * plus_dm.ewm(alpha=1 / period, adjust=False).mean() / a
+    minus_di = 100 * minus_dm.ewm(alpha=1 / period, adjust=False).mean() / a
+    dx = 100 * (plus_di - minus_di).abs() / (plus_di + minus_di).replace(0, np.nan)
+    return dx.ewm(alpha=1 / period, adjust=False).mean().fillna(0), plus_di.fillna(0), minus_di.fillna(0)
 
 
-# =====================================================
-# SIGNAL VALIDATION
-# =====================================================
+def add_indicators(df):
+    out = df.copy()
+    out["ema20"] = ema(out["close"], 20)
+    out["ema50"] = ema(out["close"], 50)
+    out["ema200"] = ema(out["close"], 200)
+    out["rsi"] = rsi(out["close"])
+    fast = ema(out["close"], 12)
+    slow = ema(out["close"], 26)
+    out["macd"] = fast - slow
+    out["macd_signal"] = ema(out["macd"], 9)
+    out["atr"] = atr(out)
+    out["adx"], out["plus_di"], out["minus_di"] = adx(out)
+    out["bb_mid"] = out["close"].rolling(20).mean()
+    std = out["close"].rolling(20).std()
+    out["bb_upper"] = out["bb_mid"] + 2 * std
+    out["bb_lower"] = out["bb_mid"] - 2 * std
+    out["volume_avg"] = out["volume"].rolling(20).mean()
+    out["volume_ratio"] = out["volume"] / out["volume_avg"].replace(0, np.nan)
+    return out.dropna().reset_index(drop=True)
 
-def analyze_frames(frames):
-    results = {}
 
-    for timeframe, df in frames.items():
-        result = timeframe_score(df)
+# ----------------------------- SIGNAL ANALYSIS -----------------------------
 
-        if result is None:
-            return None
+def candle_direction(row):
+    if row["close"] > row["open"]:
+        return "BULLISH"
+    if row["close"] < row["open"]:
+        return "BEARISH"
+    return "NEUTRAL"
 
-        results[timeframe] = result
 
-    directions = [
-        results[tf]["direction"]
-        for tf in ["1d", "1h", "15m", "5m"]
-    ]
+def trend_bias(row):
+    if row["close"] > row["ema200"] and row["ema20"] > row["ema50"]:
+        return "BUY"
+    if row["close"] < row["ema200"] and row["ema20"] < row["ema50"]:
+        return "SELL"
+    return "NEUTRAL"
 
-    if not all(d == directions[0] for d in directions):
-        log.info(
-            "Signal rejected: timeframe directions are not aligned: %s",
-            directions
+
+def calculate_signal(frames, market_type):
+    daily = frames["1d"].iloc[-1]
+    hourly = frames["1h"].iloc[-1]
+    m15 = frames["15m"].iloc[-1]
+    m5 = frames["5m"].iloc[-1]
+    prev5 = frames["5m"].iloc[-2]
+
+    daily_bias = trend_bias(daily)
+    hourly_bias = trend_bias(hourly)
+    if daily_bias == "NEUTRAL" or hourly_bias == "NEUTRAL" or daily_bias != hourly_bias:
+        return None, "Higher timeframe trend is not aligned"
+
+    direction = daily_bias
+    bullish = direction == "BUY"
+
+    # 15-minute pullback / continuation context.
+    setup_points = 0
+    if bullish:
+        if m15["close"] > m15["ema200"]:
+            setup_points += 1
+        if m15["ema20"] > m15["ema50"]:
+            setup_points += 1
+        if 42 <= m15["rsi"] <= 68:
+            setup_points += 1
+        if m15["macd"] > m15["macd_signal"]:
+            setup_points += 1
+        trigger = (
+            m5["close"] > m5["open"]
+            and m5["close"] > m5["ema20"]
+            and m5["close"] > prev5["high"]
+            and m5["rsi"] >= 50
+            and m5["macd"] > m5["macd_signal"]
         )
-        return None
-
-    direction = directions[0]
-
-    if direction not in ["BUY", "SELL"]:
-        log.info(
-            "Signal rejected: no confirmed BUY/SELL setup; directions=%s",
-            directions
-        )
-        return None
-
-    # FIXED: Correct score key for BUY and SELL.
-    score_key = "bullish" if direction == "BUY" else "bearish"
-
-    # Stronger minimum requirement on higher timeframes.
-    if results["1d"][score_key] < 4:
-        log.info(
-            "Signal rejected: 1D %s score too low (%s)",
-            direction, results["1d"][score_key]
-        )
-        return None
-
-    if results["1h"][score_key] < 4:
-        log.info(
-            "Signal rejected: 1H %s score too low (%s)",
-            direction, results["1h"][score_key]
-        )
-        return None
-
-    total = sum(
-        results[tf][score_key]
-        for tf in ["1d", "1h", "15m", "5m"]
-    )
-
-    confidence = round((total / 24) * 100)
-
-    # Confidence is a technical score, not a probability of profit.
-    if confidence < 70:
-        log.info(
-            "Signal rejected: technical score %s/100 is below minimum 70/100",
-            confidence
-        )
-        return None
-
-    log.info(
-        "Signal setup confirmed: %s | technical score=%s/100",
-        direction, confidence
-    )
-    return direction, confidence, results
-
-
-# =====================================================
-# TRADE LEVELS
-# =====================================================
-
-def build_levels(direction, entry, atr, market, tick=None):
-    if not np.isfinite(entry) or not np.isfinite(atr):
-        return None
-
-    if entry <= 0 or atr <= 0:
-        return None
-
-    risk = atr * RISK_ATR_MULTIPLIER
-
-    if direction == "BUY":
-        stop = entry - risk
-        tp1 = entry + risk * 1.5
-        tp2 = entry + risk * 2.0
-        tp3 = entry + risk * 3.0
-
-        if tick:
-            stop = float(tick_round(stop, tick, ROUND_FLOOR))
-            tp1 = float(tick_round(tp1, tick, ROUND_CEILING))
-            tp2 = float(tick_round(tp2, tick, ROUND_CEILING))
-            tp3 = float(tick_round(tp3, tick, ROUND_CEILING))
-            entry = float(tick_round(entry, tick, ROUND_HALF_UP))
-
-        if not stop < entry < tp1 < tp2 < tp3:
-            return None
-
-    elif direction == "SELL":
-        stop = entry + risk
-        tp1 = entry - risk * 1.5
-        tp2 = entry - risk * 2.0
-        tp3 = entry - risk * 3.0
-
-        if tick:
-            stop = float(tick_round(stop, tick, ROUND_CEILING))
-            tp1 = float(tick_round(tp1, tick, ROUND_FLOOR))
-            tp2 = float(tick_round(tp2, tick, ROUND_FLOOR))
-            tp3 = float(tick_round(tp3, tick, ROUND_FLOOR))
-            entry = float(tick_round(entry, tick, ROUND_HALF_UP))
-
-        if not stop > entry > tp1 > tp2 > tp3:
-            return None
-
+        momentum_ok = m5["plus_di"] > m5["minus_di"]
     else:
-        return None
+        if m15["close"] < m15["ema200"]:
+            setup_points += 1
+        if m15["ema20"] < m15["ema50"]:
+            setup_points += 1
+        if 32 <= m15["rsi"] <= 58:
+            setup_points += 1
+        if m15["macd"] < m15["macd_signal"]:
+            setup_points += 1
+        trigger = (
+            m5["close"] < m5["open"]
+            and m5["close"] < m5["ema20"]
+            and m5["close"] < prev5["low"]
+            and m5["rsi"] <= 50
+            and m5["macd"] < m5["macd_signal"]
+        )
+        momentum_ok = m5["minus_di"] > m5["plus_di"]
 
-    return {
+    if not trigger:
+        return None, "5-minute entry trigger not confirmed"
+    if setup_points < 3:
+        return None, "15-minute setup confirmation is weak"
+    if m5["adx"] < 12:
+        return None, "5-minute trend strength is too weak"
+    if not momentum_ok:
+        return None, "Directional momentum confirmation is missing"
+
+    # Weighted technical score: trend 30, setup 25, momentum 20,
+    # strength 15, volume 10 (crypto only; Gold volume is not reliable).
+    trend_score = 30
+    setup_score = setup_points / 4 * 25
+    momentum_score = 20
+    strength_score = min(15, max(0, (float(m5["adx"]) - 10) / 2))
+    if market_type == "CRYPTO":
+        volume_ratio = float(m5["volume_ratio"]) if pd.notna(m5["volume_ratio"]) else 0
+        volume_score = min(10, max(0, volume_ratio * 5))
+        total = trend_score + setup_score + momentum_score + strength_score + volume_score
+        score_max = 100
+    else:
+        # Gold volume is not used as a confirmation input.
+        total = (trend_score + setup_score + momentum_score + strength_score) / 90 * 100
+        score_max = 100
+
+    score = int(round(min(100, total)))
+    if score < MIN_SIGNAL_SCORE:
+        return None, f"Technical score {score}/{score_max} is below threshold"
+
+    entry = float(m5["close"])
+    current_atr = float(m5["atr"])
+    if not np.isfinite(current_atr) or current_atr <= 0:
+        return None, "ATR data is invalid"
+
+    # Use the latest 5m close as the confirmed trigger reference.
+    if bullish:
+        stop = entry - current_atr * RISK_ATR_MULTIPLIER
+        risk = entry - stop
+        targets = [entry + risk * r for r in (1.5, 2.0, 3.0)]
+    else:
+        stop = entry + current_atr * RISK_ATR_MULTIPLIER
+        risk = stop - entry
+        targets = [entry - risk * r for r in (1.5, 2.0, 3.0)]
+
+    # Use nearest completed 5m candle timestamp as deduplication key.
+    candle_id = m5["timestamp"].isoformat()
+    signal = {
+        "direction": direction,
         "entry": entry,
         "stop": stop,
-        "tp1": tp1,
-        "tp2": tp2,
-        "tp3": tp3,
-        "risk": risk
+        "targets": targets,
+        "score": score,
+        "rsi": float(m5["rsi"]),
+        "adx": float(m5["adx"]),
+        "atr": current_atr,
+        "candle_id": candle_id,
+        "trigger_time": m5["timestamp"],
+        "daily_bias": daily_bias,
+        "hourly_bias": hourly_bias,
+        "setup_points": setup_points,
+        "volume_ratio": (
+            float(m5["volume_ratio"])
+            if market_type == "CRYPTO" and pd.notna(m5["volume_ratio"])
+            else None
+        ),
     }
+    return signal, "ENTRY CONFIRMED"
 
 
-# =====================================================
-# SIGNAL MESSAGE
-# =====================================================
-
-def make_message(
-    market,
-    pair,
-    direction,
-    confidence,
-    levels,
-    results,
-    source,
-    tick=None
-):
-    entry = levels["entry"]
-    stop = levels["stop"]
-    tp1 = levels["tp1"]
-    tp2 = levels["tp2"]
-    tp3 = levels["tp3"]
-
-    def fmt(value):
-        if tick:
-            return price_text(value, tick)
-        return f"{value:.2f}"
-
-    current_time = now_slt()
-
-    # Fixed review estimate.
-    # This is not a guaranteed time for a target or stop-loss.
-    expected_minutes = 45
-
-    expected_close = current_time + timedelta(
-        minutes=expected_minutes
-    )
-
-    candle_time = format_slt(
-        results["5m"]["candle"]
-    )
-
-    direction_label = (
-        "🟢 BUY"
-        if direction == "BUY"
-        else "🔴 SELL"
-    )
-
-    message = (
-        "🚨 <b>SUPREME SIGNAL</b> 🚨\n"
-        "━━━━━━━━━━━━━━━━━━\n"
-        f"📊 <b>MARKET:</b> {market}\n"
-        f"💱 <b>TRADING PAIR:</b> {pair}\n"
-        f"📌 <b>DIRECTION:</b> {direction_label}\n"
-        "━━━━━━━━━━━━━━━━━━\n"
-        f"💰 <b>ENTRY PRICE:</b> {fmt(entry)}\n"
-        f"🛑 <b>STOP LOSS:</b> {fmt(stop)}\n"
-        "━━━━━━━━━━━━━━━━━━\n"
-        "🎯 <b>TAKE PROFIT TARGETS</b>\n"
-        f"🥇 <b>TP1:</b> {fmt(tp1)}\n"
-        f"🥈 <b>TP2:</b> {fmt(tp2)}\n"
-        f"🥉 <b>TP3:</b> {fmt(tp3)}\n"
-        "━━━━━━━━━━━━━━━━━━\n"
-        f"⭐ <b>TECHNICAL SCORE:</b> {confidence}/100\n"
-        f"📈 <b>RSI (5M):</b> {results['5m']['rsi']:.2f}\n"
-        f"📉 <b>ATR (5M):</b> {results['5m']['atr']:.6g}\n"
-        "━━━━━━━━━━━━━━━━━━\n"
-        f"🕘 <b>SIGNAL TIME (SLT):</b> {current_time:%Y-%m-%d %H:%M:%S}\n"
-        f"⏱ <b>ESTIMATED REVIEW INTERVAL:</b> {expected_minutes} minutes\n"
-        f"🕒 <b>REVIEW TIME:</b> {expected_close:%Y-%m-%d %H:%M:%S} SLT\n"
-        f"🕯 <b>LAST COMPLETED 5M CANDLE:</b> {candle_time}\n"
-        f"📡 <b>DATA SOURCE:</b> {source}\n"
-        "━━━━━━━━━━━━━━━━━━\n"
-        "📊 <b>TIMEFRAME CONFIRMATION</b>\n"
-        f"1D: {results['1d']['direction']}\n"
-        f"1H: {results['1h']['direction']}\n"
-        f"15M: {results['15m']['direction']}\n"
-        f"5M: {results['5m']['direction']}\n"
-        "━━━━━━━━━━━━━━━━━━\n"
-        "⚠️ <i>Technical score is not a win probability.</i>\n"
-        "⚠️ <i>Review time is not a guaranteed closing time.</i>\n"
-        "❌ <i>Signal only. No automatic trading.</i>\n"
-        "⚠️ <i>No guaranteed profit.</i>"
-    )
-
-    return message
+def get_live_crypto_price(market):
+    # Binance Futures live price, then OKX and Bybit as fallbacks.
+    errors = []
+    try:
+        data = http_get(
+            f"{BINANCE_URL}/fapi/v1/ticker/price",
+            {"symbol": market["binance"]},
+        )
+        return float(data["price"]), "BINANCE LIVE"
+    except Exception as exc:
+        errors.append(str(exc))
+    try:
+        data = http_get(
+            f"{OKX_URL}/api/v5/market/ticker",
+            {"instId": market["symbol"]},
+        )
+        return float(data["data"][0]["last"]), "OKX LIVE"
+    except Exception as exc:
+        errors.append(str(exc))
+    try:
+        data = http_get(
+            f"{BYBIT_URL}/v5/market/tickers",
+            {"category": "linear", "symbol": market["binance"]},
+        )
+        return float(data["result"]["list"][0]["lastPrice"]), "BYBIT LIVE"
+    except Exception as exc:
+        errors.append(str(exc))
+    raise RuntimeError("Could not get live price: " + " | ".join(errors))
 
 
-# =====================================================
-# CRYPTO ANALYSIS
-# =====================================================
-
-def evaluate_crypto(symbol):
-    frames, provider = get_crypto_frames(symbol)
-
-    if frames is None:
-        return None
-
-    analysis = analyze_frames(frames)
-
-    if analysis is None:
-        log.info("%s: no aligned setup", symbol)
-        return None
-
-    direction, confidence, results = analysis
-
-    live_price, quote_time = get_live_price(symbol, provider)
-
-    if live_price is None or live_price <= 0:
-        return None
-
-    tick = get_tick_size(symbol, provider)
-
-    if not tick:
-        log.warning("%s: tick size unavailable", symbol)
-        return None
-
-    # Prevent chasing a price far from the completed 5m candle.
-    candle_close = results["5m"]["close"]
-    atr = results["5m"]["atr"]
-
-    drift = abs(live_price - candle_close)
-
-    allowed = min(
-        MAX_ENTRY_DRIFT_ATR * atr,
-        MAX_ENTRY_DRIFT_PCT * candle_close
-    )
-
-    if drift > allowed:
-        log.info("%s: entry drift too high", symbol)
-        return None
-
-    levels = build_levels(
-        direction,
-        live_price,
-        atr,
-        "CRYPTO",
-        tick
-    )
-
-    if levels is None:
-        return None
-
-    pair = symbol.replace("-USDT-SWAP", "/USDT")
-
-    return make_message(
-        "CRYPTO",
-        pair,
-        direction,
-        confidence,
-        levels,
-        results,
-        f"{provider} live market data",
-        tick
-    )
+def apply_entry_drift(signal, live_price):
+    reference = signal["entry"]
+    drift = abs(live_price - reference) / reference
+    if drift > MAX_ENTRY_DRIFT_PCT:
+        return False, drift
+    signal["entry"] = float(live_price)
+    # Recalculate levels from the new live entry using the same ATR risk.
+    risk = signal["atr"] * RISK_ATR_MULTIPLIER
+    if signal["direction"] == "BUY":
+        signal["stop"] = signal["entry"] - risk
+        signal["targets"] = [
+            signal["entry"] + risk * r for r in (1.5, 2.0, 3.0)
+        ]
+    else:
+        signal["stop"] = signal["entry"] + risk
+        signal["targets"] = [
+            signal["entry"] - risk * r for r in (1.5, 2.0, 3.0)
+        ]
+    return True, drift
 
 
-# =====================================================
-# GOLD ANALYSIS
-# =====================================================
+# ----------------------------- CHART -----------------------------
 
-def evaluate_gold():
-    frames = get_gold_frames()
+def create_chart(df, market_label, signal, market_type):
+    view = df.tail(70).copy()
+    fig, ax = plt.subplots(figsize=(13, 7))
+    fig.subplots_adjust(bottom=0.18, top=0.88, left=0.09, right=0.96)
 
-    if frames is None:
-        log.warning("Gold signal skipped: required data unavailable")
-        return None
+    x = mdates.date2num(view["timestamp"].dt.to_pydatetime())
+    if len(x) > 1:
+        width = (x[1] - x[0]) * 0.62
+    else:
+        width = 0.003
 
-    analysis = analyze_frames(frames)
+    for idx, (_, row) in enumerate(view.iterrows()):
+        rising = row["close"] >= row["open"]
+        candle_color = "#16a34a" if rising else "#dc2626"
+        ax.vlines(x[idx], row["low"], row["high"], color=candle_color, linewidth=1)
+        lower = min(row["open"], row["close"])
+        height = max(abs(row["close"] - row["open"]), 1e-9)
+        rect = plt.Rectangle(
+            (x[idx] - width / 2, lower),
+            width,
+            height,
+            facecolor=candle_color,
+            edgecolor=candle_color,
+            linewidth=0.7,
+        )
+        ax.add_patch(rect)
 
-    if analysis is None:
-        log.info("Gold: no aligned setup")
-        return None
+    ax.plot(x, view["ema20"], label="EMA 20", linewidth=1.2)
+    ax.plot(x, view["ema50"], label="EMA 50", linewidth=1.2)
+    ax.plot(x, view["ema200"], label="EMA 200", linewidth=1.2)
 
-    direction, confidence, results = analysis
-
-    # Gold uses latest completed 5-minute candle as entry reference.
-    entry = results["5m"]["close"]
-    atr = results["5m"]["atr"]
-
-    levels = build_levels(
-        direction,
-        entry,
-        atr,
-        "GOLD"
-    )
-
-    if levels is None:
-        return None
-
-    return make_message(
-        "GOLD",
-        "XAU/USD",
-        direction,
-        confidence,
-        levels,
-        results,
-        "Twelve Data XAU/USD"
-    )
-
-
-# =====================================================
-# DUPLICATE CHECK
-# =====================================================
-
-def process_signal(state, key, message):
-    if not message:
-        return
-
-    # Use the candle and direction portion to avoid repeats.
-    lines = message.splitlines()
-
-    selected = [
-        line for line in lines
-        if "DIRECTION:" in line
-        or "LAST COMPLETED 5M CANDLE:" in line
+    levels = [
+        ("ENTRY", signal["entry"], "#2563eb"),
+        ("STOP LOSS", signal["stop"], "#dc2626"),
+        ("TP1", signal["targets"][0], "#16a34a"),
+        ("TP2", signal["targets"][1], "#16a34a"),
+        ("TP3", signal["targets"][2], "#16a34a"),
     ]
+    for label, price, color in levels:
+        ax.axhline(price, color=color, linestyle="--", linewidth=1.1, label=f"{label}: {price:.5f}")
 
-    fingerprint = "|".join(selected)
+    ax.set_title(
+        f"{market_label} | {signal['direction']} ENTRY CONFIRMED | "
+        f"Score {signal['score']}/100",
+        fontsize=14,
+        fontweight="bold",
+    )
+    ax.set_ylabel("Price")
+    ax.grid(True, alpha=0.22)
+    ax.xaxis_date()
+    ax.xaxis.set_major_formatter(mdates.DateFormatter("%m-%d %H:%M", tz=timezone.utc))
+    ax.tick_params(axis="x", rotation=25)
+    ax.legend(loc="upper left", fontsize=8, ncol=2)
+    ax.text(
+        0.99, 0.02,
+        "Illustrative technical levels — not a guaranteed outcome",
+        transform=ax.transAxes, ha="right", va="bottom", fontsize=8,
+    )
 
-    if state.get(key) == fingerprint:
-        log.info("Duplicate signal skipped: %s", key)
+    buffer = io.BytesIO()
+    fig.savefig(buffer, format="png", dpi=150, bbox_inches="tight")
+    plt.close(fig)
+    buffer.seek(0)
+    return buffer.getvalue()
+
+
+# ----------------------------- TELEGRAM ALERT -----------------------------
+
+def build_alert(market_label, market_type, signal, source, live_price=None):
+    direction_emoji = "🟢" if signal["direction"] == "BUY" else "🔴"
+    entry_time = fmt_time(signal["trigger_time"].to_pydatetime())
+    lines = [
+        f"{direction_emoji} {market_label} — {signal['direction']} ENTRY CONFIRMED",
+        "━━━━━━━━━━━━━━━━━━",
+        f"Entry Zone: {fmt_price(signal['entry'], market_type)}",
+        f"Stop Loss: {fmt_price(signal['stop'], market_type)}",
+        f"TP1: {fmt_price(signal['targets'][0], market_type)}",
+        f"TP2: {fmt_price(signal['targets'][1], market_type)}",
+        f"TP3: {fmt_price(signal['targets'][2], market_type)}",
+        "━━━━━━━━━━━━━━━━━━",
+        f"Technical Score: {signal['score']}/100 (not a win probability)",
+        f"RSI(5m): {signal['rsi']:.1f} | ADX(5m): {signal['adx']:.1f}",
+        f"Trend: 1D {signal['daily_bias']} / 1H {signal['hourly_bias']}",
+        f"5m trigger candle: {entry_time} SLT",
+        f"Alert time: {fmt_time()} SLT",
+        f"Data source: {source}",
+    ]
+    if signal.get("volume_ratio") is not None:
+        lines.append(f"Volume ratio: {signal['volume_ratio']:.2f}x")
+    if live_price is not None:
+        lines.append(f"Live price at check: {fmt_price(live_price, market_type)}")
+    lines.extend([
+        "━━━━━━━━━━━━━━━━━━",
+        "⚠️ SIGNAL ONLY — no trade is placed automatically.",
+        "Check spread, fees, news and your own risk before entering.",
+        "Levels are technical estimates, not guaranteed targets.",
+    ])
+    return "\n".join(lines)
+
+
+def process_market(market_label, market_type, frames, source, state, live_price=None):
+    signal, reason = calculate_signal(frames, market_type)
+    if not signal:
+        log.info("%s: WAIT — %s", market_label, reason)
         return
 
-    if send_telegram(message):
-        state[key] = fingerprint
+    if live_price is not None:
+        accepted, drift = apply_entry_drift(signal, live_price)
+        if not accepted:
+            log.info(
+                "%s: WAIT — price moved %.3f%% from trigger; avoiding late entry",
+                market_label, drift * 100,
+            )
+            return
+
+    state_key = market_label.replace("/", "_")
+    fingerprint = f"{signal['direction']}|{signal['candle_id']}"
+    if state.get(state_key) == fingerprint:
+        log.info("%s: duplicate signal skipped", market_label)
+        return
+
+    chart = create_chart(frames["5m"], market_label, signal, market_type)
+    message = build_alert(market_label, market_type, signal, source, live_price)
+
+    caption = (
+        f"{market_label} | {signal['direction']} ENTRY CONFIRMED | "
+        f"Score {signal['score']}/100\n"
+        f"Entry {fmt_price(signal['entry'], market_type)} | "
+        f"SL {fmt_price(signal['stop'], market_type)}"
+    )
+    photo_sent = send_telegram_photo(chart, caption)
+    message_sent = send_telegram_message(message)
+
+    if message_sent:
+        state[state_key] = fingerprint
+        log.info("%s: alert sent (chart=%s)", market_label, photo_sent)
+    else:
+        log.error("%s: alert message failed; state not updated", market_label)
 
 
-# =====================================================
-# MAIN SCAN
-# =====================================================
+# ----------------------------- MAIN -----------------------------
 
-def run_scan():
-    log.info("SUPREME BOT %s SCAN STARTED", BOT_VERSION)
+def main():
+    log.info("Starting Supreme Signal Bot v%s", BOT_VERSION)
+
+    if TELEGRAM_TEST_MODE:
+        ok = send_telegram_message(
+            f"✅ SUPREME CRYPTO + GOLD SIGNAL BOT v{BOT_VERSION}\n"
+            f"Telegram connection test successful.\n"
+            f"Time: {fmt_time()} SLT\n"
+            "Signal-only mode: automatic trading is disabled."
+        )
+        log.info("Test message result: %s", ok)
+        return
+
+    if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
+        raise RuntimeError("Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in GitHub Secrets.")
 
     state = load_state()
 
-    # GOLD - separate Telegram message
-    try:
-        message = evaluate_gold()
-
-        if message:
-            process_signal(state, "GOLD_XAUUSD", message)
-
-    except Exception:
-        log.exception("Gold scan error")
-
-    # Exactly three crypto pairs
-    for symbol in CRYPTO_SYMBOLS:
-        try:
-            message = evaluate_crypto(symbol)
-
-            if message:
-                process_signal(
-                    state,
-                    "CRYPTO_" + symbol,
-                    message
+    if ENABLE_CRYPTO:
+        for market in CRYPTO_MARKETS:
+            try:
+                frames, source = get_crypto_frames(market)
+                live_price, live_source = get_live_crypto_price(market)
+                process_market(
+                    market["label"], "CRYPTO", frames,
+                    f"{source} candles / {live_source}", state, live_price
                 )
+            except Exception as exc:
+                log.exception("Crypto scan failed for %s: %s", market["label"], exc)
+            time.sleep(1)
 
-        except Exception:
-            log.exception("Crypto scan failed: %s", symbol)
-
-        time.sleep(1)
+    if ENABLE_GOLD:
+        try:
+            frames, source = get_gold_frames()
+            process_market("XAU/USD GOLD", "GOLD", frames, source, state)
+        except Exception as exc:
+            log.exception("Gold scan failed: %s", exc)
 
     save_state(state)
-
-    log.info(
-        "SUPREME BOT SCAN COMPLETED. "
-        "If no Telegram alert was sent, check the rejection/data messages above; "
-        "a successful scan does not guarantee that a valid signal exists."
-    )
-
-
-# =====================================================
-# START
-# =====================================================
-
-def main():
-    log.info("SUPREME SIGNAL BOT %s STARTED", BOT_VERSION)
-
-    if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
-        log.error(
-            "Telegram secrets are missing. Add TELEGRAM_BOT_TOKEN "
-            "and TELEGRAM_CHAT_ID under GitHub Settings > Secrets and variables > Actions."
-        )
-        raise SystemExit(1)
-
-    test_mode = os.getenv("TELEGRAM_TEST_MODE", "false").strip().lower()
-    if test_mode in ("1", "true", "yes", "on"):
-        test_message = (
-            "✅ <b>SUPREME BOT TELEGRAM TEST</b>\n"
-            "━━━━━━━━━━━━━━━━━━\n"
-            "Telegram connection is working.\n"
-            "Bot token and Chat ID were accepted by Telegram.\n"
-            f"🕘 Test time (SLT): {now_slt():%Y-%m-%d %H:%M:%S}\n"
-            "━━━━━━━━━━━━━━━━━━\n"
-            "This is a connection test, not a trading signal."
-        )
-
-        if not send_telegram(test_message):
-            log.error("Telegram test failed. See the error details above.")
-            raise SystemExit(1)
-
-        log.info("Telegram test completed. Market scan was skipped.")
-        return
-
-    run_scan()
+    log.info("Scan completed at %s SLT", fmt_time())
 
 
 if __name__ == "__main__":
