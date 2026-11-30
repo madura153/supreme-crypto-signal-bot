@@ -1,4 +1,5 @@
-name: Supreme Crypto Gold Signal Bot
+
+name: Supreme Crypto Signal Bot
 
 on:
   workflow_dispatch:
@@ -9,7 +10,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: supreme-crypto-gold-signal-bot
+  group: supreme-crypto-signal-bot
   cancel-in-progress: false
 
 jobs:
@@ -34,34 +35,21 @@ jobs:
           python -m pip install --upgrade pip
           pip install requests pandas numpy matplotlib
 
-      - name: Check required secrets
+      - name: Check required Telegram secrets
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          TWELVEDATA_API_KEY: ${{ secrets.TWELVEDATA_API_KEY }}
         run: |
-          if [ -z "$TELEGRAM_BOT_TOKEN" ]; then
-            echo "ERROR: TELEGRAM_BOT_TOKEN is missing"
-            exit 1
-          fi
+          test -n "$TELEGRAM_BOT_TOKEN" || (echo "ERROR: TELEGRAM_BOT_TOKEN is missing" && exit 1)
+          test -n "$TELEGRAM_CHAT_ID" || (echo "ERROR: TELEGRAM_CHAT_ID is missing" && exit 1)
 
-          if [ -z "$TELEGRAM_CHAT_ID" ]; then
-            echo "ERROR: TELEGRAM_CHAT_ID is missing"
-            exit 1
-          fi
-
-          if [ -z "$TWELVEDATA_API_KEY" ]; then
-            echo "WARNING: TWELVEDATA_API_KEY is missing. Gold scan will not work."
-          fi
-
-      - name: Run signal bot
+      - name: Run crypto signal bot
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          TWELVEDATA_API_KEY: ${{ secrets.TWELVEDATA_API_KEY }}
           ENABLE_CRYPTO: "true"
-          ENABLE_GOLD: "true"
           MIN_SIGNAL_SCORE: "78"
+          PYTHONUNBUFFERED: "1"
         run: python bot.py
 
       - name: Save signal monitoring state
@@ -70,11 +58,9 @@ jobs:
           if [ -f bot_state.json ]; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
             git add bot_state.json
-
             if ! git diff --cached --quiet; then
-              git commit -m "Update signal bot state [skip ci]"
+              git commit -m "Update crypto signal state [skip ci]"
               git pull --rebase origin "${GITHUB_REF_NAME}"
               git push origin "HEAD:${GITHUB_REF_NAME}"
             else
