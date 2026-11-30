@@ -1,8 +1,7 @@
 """
 SUPREME CRYPTO + GOLD SIGNAL BOT
-Version 7.0
-Multi-timeframe analysis + chart images + signal monitoring.
-Signal-only: does not place trades.
+Version 7.1
+Signal-only bot. Does NOT place trades.
 """
 
 import os
@@ -24,7 +23,7 @@ import matplotlib.dates as mdates
 
 # ========================= SETTINGS =========================
 
-BOT_VERSION = "7.0"
+BOT_VERSION = "7.1"
 
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
 CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "").strip()
@@ -34,7 +33,6 @@ ENABLE_CRYPTO = os.getenv("ENABLE_CRYPTO", "true").lower() == "true"
 ENABLE_GOLD = os.getenv("ENABLE_GOLD", "true").lower() == "true"
 
 MIN_SIGNAL_SCORE = int(os.getenv("MIN_SIGNAL_SCORE", "78"))
-MAX_ACTIVE_SIGNALS = 1
 MIN_CANDLES = 220
 MAX_ENTRY_DRIFT_PCT = 0.0035
 ATR_MULTIPLIER = 1.5
@@ -102,7 +100,14 @@ def send_text(message):
             timeout=25
         )
         response.raise_for_status()
-        return bool(response.json().get("ok"))
+        result = response.json()
+
+        if not result.get("ok"):
+            log.error("Telegram rejected message: %s", result)
+            return False
+
+        return True
+
     except Exception:
         log.exception("Telegram message failed")
         return False
@@ -110,19 +115,38 @@ def send_text(message):
 
 def send_photo(image_bytes, caption):
     if not TOKEN or not CHAT_ID:
+        log.error("Telegram credentials missing")
         return False
 
     try:
+        # Telegram photo captions have a 1024-character limit.
+        short_caption = caption[:950]
+
         response = SESSION.post(
             f"https://api.telegram.org/bot{TOKEN}/sendPhoto",
-            data={"chat_id": CHAT_ID, "caption": caption, "parse_mode": "HTML"},
+            data={
+                "chat_id": CHAT_ID,
+                "caption": short_caption,
+                "parse_mode": "HTML"
+            },
             files={
                 "photo": ("analysis.png", image_bytes, "image/png")
             },
             timeout=40
         )
         response.raise_for_status()
-        return bool(response.json().get("ok"))
+        result = response.json()
+
+        if not result.get("ok"):
+            log.error("Telegram rejected photo: %s", result)
+            return False
+
+        # Send the remaining signal details separately if needed.
+        if len(caption) > 950:
+            send_text(caption[950:])
+
+        return True
+
     except Exception:
         log.exception("Telegram photo failed")
         return False
@@ -147,14 +171,17 @@ def to_frame(rows):
         rows,
         columns=["timestamp", "open", "high", "low", "close", "volume"]
     )
+
     for col in ["open", "high", "low", "close", "volume"]:
         df[col] = pd.to_numeric(df[col], errors="coerce")
 
     df["timestamp"] = pd.to_datetime(
         df["timestamp"], utc=True, errors="coerce"
     )
+
     df = df.dropna()
     df = df.drop_duplicates(subset=["timestamp"])
+
     return df.sort_values("timestamp").reset_index(drop=True)
 
 
@@ -168,36 +195,48 @@ def timeframe_duration(tf):
 
 
 def price_tick(market, provider):
-    """Read the actual exchange tick size; never guess crypto precision."""
     if provider == "BINANCE":
         data = http_get(f"{BINANCE_URL}/fapi/v1/exchangeInfo")
+
         for item in data.get("symbols", []):
             if item.get("symbol") == market["binance"]:
                 for filt in item.get("filters", []):
                     if filt.get("filterType") == "PRICE_FILTER":
                         return filt.get("tickSize")
+
     elif provider == "OKX":
-        data = http_get(f"{OKX_URL}/api/v5/public/instruments", {
-            "instType": "SWAP", "instId": market["okx"]
-        })
+        data = http_get(
+            f"{OKX_URL}/api/v5/public/instruments",
+            {"instType": "SWAP", "instId": market["okx"]}
+        )
+
         if data.get("code") == "0" and data.get("data"):
             return data["data"][0].get("tickSz")
+
     elif provider == "BYBIT":
-        data = http_get(f"{BYBIT_URL}/v5/market/instruments-info", {
-            "category": "linear", "symbol": market["binance"]
-        })
+        data = http_get(
+            f"{BYBIT_URL}/v5/market/instruments-info",
+            {"category": "linear", "symbol": market["binance"]}
+        )
+
         if data.get("retCode") == 0:
             items = data.get("result", {}).get("list", [])
             if items:
                 return items[0].get("priceFilter", {}).get("tickSize")
+
     return None
 
 
 def round_tick(value, tick, rounding=ROUND_HALF_UP):
     step = Decimal(str(tick))
+
     if step <= 0:
         raise ValueError("Invalid tick size")
-    return float((Decimal(str(value)) / step).to_integral_value(rounding=rounding) * step)
+
+    return float(
+        (Decimal(str(value)) / step).to_integral_value(rounding=rounding)
+        * step
+    )
 
 
 def fmt_price(value, market_type, tick=None):
@@ -206,30 +245,46 @@ def fmt_price(value, market_type, tick=None):
         decimals = max(0, -step.normalize().as_tuple().exponent)
         rounded = round_tick(value, tick)
         return f"{rounded:,.{decimals}f}"
+
     return f"{value:,.2f}"
 
 
 def expected_tp1_minutes(signal):
-    """Very rough volatility-based estimate, not a promise or forecast."""
     atr = max(float(signal.get("atr", 0)), 1e-12)
-    distance = abs(float(signal["targets"][0]) - float(signal["entry"]))
+    distance = abs(
+        float(signal["targets"][0]) - float(signal["entry"])
+    )
     estimate = (distance / atr) * 5.0
+
     return int(max(15, min(2880, round(estimate))))
 
 
 def sinhala_reason(direction, score):
     if direction == "BUY":
-        return ("4H සහ 1H ප්‍රධාන ප්‍රවණතාව ඉහළට ගැළපේ. 15M සැකසුම සහ 5M ඇතුළුවීමේ තහවුරු කිරීම, "
-                f"EMA/RSI/MACD/ADX සහ වෙළුම් දත්ත එකට සලකා බැලූ විට BUY පැත්තට සහාය ලැබේ. ලකුණු {score}/100.")
-    return ("4H සහ 1H ප්‍රධාන ප්‍රවණතාව පහළට ගැළපේ. 15M සැකසුම සහ 5M ඇතුළුවීමේ තහවුරු කිරීම, "
-            f"EMA/RSI/MACD/ADX සහ වෙළුම් දත්ත එකට සලකා බැලූ විට SELL පැත්තට සහාය ලැබේ. ලකුණු {score}/100.")
+        return (
+            "4H සහ 1H ප්‍රධාන ප්‍රවණතාව ඉහළට ගැළපේ. "
+            "15M සැකසුම සහ 5M ඇතුළුවීමේ තහවුරු කිරීම, "
+            "EMA/RSI/MACD/ADX සහ වෙළුම් දත්ත එකට සලකා බැලූ විට "
+            f"BUY පැත්තට සහාය ලැබේ. ලකුණු {score}/100."
+        )
+
+    return (
+        "4H සහ 1H ප්‍රධාන ප්‍රවණතාව පහළට ගැළපේ. "
+        "15M සැකසුම සහ 5M ඇතුළුවීමේ තහවුරු කිරීම, "
+        "EMA/RSI/MACD/ADX සහ වෙළුම් දත්ත එකට සලකා බැලූ විට "
+        f"SELL පැත්තට සහාය ලැබේ. ලකුණු {score}/100."
+    )
 
 
 def closed_candles(df, tf):
     if df.empty:
         return df
+
     end_times = df["timestamp"] + timeframe_duration(tf)
-    return df.loc[end_times <= pd.Timestamp(now())].reset_index(drop=True)
+
+    return df.loc[
+        end_times <= pd.Timestamp(now())
+    ].reset_index(drop=True)
 
 
 # ========================= DATA SOURCES =========================
@@ -239,6 +294,7 @@ def get_binance(symbol, tf):
         f"{BINANCE_URL}/fapi/v1/klines",
         {"symbol": symbol, "interval": tf, "limit": 500}
     )
+
     rows = [
         [
             pd.to_datetime(int(k[0]), unit="ms", utc=True),
@@ -246,6 +302,7 @@ def get_binance(symbol, tf):
         ]
         for k in data
     ]
+
     return closed_candles(to_frame(rows), tf)
 
 
@@ -266,9 +323,11 @@ def get_okx(symbol, tf):
         raise RuntimeError(data.get("msg", "OKX error"))
 
     rows = []
+
     for k in data.get("data", []):
         if len(k) > 8 and str(k[8]) != "1":
             continue
+
         rows.append([
             pd.to_datetime(int(k[0]), unit="ms", utc=True),
             k[1], k[2], k[3], k[4], k[5]
@@ -299,6 +358,7 @@ def get_bybit(symbol, tf):
         raise RuntimeError(data.get("retMsg", "Bybit error"))
 
     rows = []
+
     for k in data.get("result", {}).get("list", []):
         rows.append([
             pd.to_datetime(int(k[0]), unit="ms", utc=True),
@@ -316,24 +376,32 @@ def get_crypto_frames(market):
     ]
 
     errors = []
+
     for name, fetcher in providers:
         try:
             frames = {}
+
             for tf in TIMEFRAMES:
                 df = fetcher(tf)
+
                 if df is None or len(df) < MIN_CANDLES:
+                    count = 0 if df is None else len(df)
                     raise RuntimeError(
-                        f"{tf}: insufficient closed candles ({len(df)})"
+                        f"{tf}: insufficient closed candles ({count})"
                     )
+
                 frames[tf] = add_indicators(df)
 
+            log.info("Using %s data for %s", name, market["label"])
             return frames, name
 
         except Exception as exc:
             errors.append(f"{name}: {exc}")
             log.warning("%s failed: %s", name, exc)
 
-    raise RuntimeError("All crypto sources failed: " + " | ".join(errors))
+    raise RuntimeError(
+        "All crypto sources failed: " + " | ".join(errors)
+    )
 
 
 def get_gold_frames():
@@ -348,6 +416,7 @@ def get_gold_frames():
     }
 
     frames = {}
+
     for tf, interval in intervals.items():
         data = http_get(
             TWELVEDATA_URL,
@@ -366,6 +435,7 @@ def get_gold_frames():
             )
 
         rows = []
+
         for item in data["values"]:
             rows.append([
                 pd.to_datetime(item["datetime"], utc=True),
@@ -379,8 +449,9 @@ def get_gold_frames():
         df = closed_candles(to_frame(rows), tf)
 
         if df is None or len(df) < MIN_CANDLES:
+            count = 0 if df is None else len(df)
             raise RuntimeError(
-                f"Gold {tf}: insufficient candles ({len(df)})"
+                f"Gold {tf}: insufficient candles ({count})"
             )
 
         frames[tf] = add_indicators(df)
@@ -397,23 +468,29 @@ def ema(series, period):
 
 def calculate_atr(df, period=14):
     prev = df["close"].shift(1)
+
     tr = pd.concat([
         df["high"] - df["low"],
         (df["high"] - prev).abs(),
         (df["low"] - prev).abs()
     ], axis=1).max(axis=1)
+
     return tr.ewm(alpha=1 / period, adjust=False).mean()
 
 
 def calculate_rsi(series, period=14):
     delta = series.diff()
+
     gain = delta.clip(lower=0).ewm(
         alpha=1 / period, adjust=False
     ).mean()
+
     loss = (-delta.clip(upper=0)).ewm(
         alpha=1 / period, adjust=False
     ).mean()
+
     rs = gain / loss.replace(0, np.nan)
+
     return (100 - (100 / (1 + rs))).fillna(50)
 
 
@@ -425,15 +502,18 @@ def calculate_adx(df, period=14):
         np.where((up > down) & (up > 0), up, 0.0),
         index=df.index
     )
+
     minus_dm = pd.Series(
         np.where((down > up) & (down > 0), down, 0.0),
         index=df.index
     )
 
     atr_value = calculate_atr(df, period).replace(0, np.nan)
+
     plus_di = 100 * plus_dm.ewm(
         alpha=1 / period, adjust=False
     ).mean() / atr_value
+
     minus_di = 100 * minus_dm.ewm(
         alpha=1 / period, adjust=False
     ).mean() / atr_value
@@ -459,6 +539,7 @@ def add_indicators(df):
 
     macd_fast = ema(out["close"], 12)
     macd_slow = ema(out["close"], 26)
+
     out["macd"] = macd_fast - macd_slow
     out["macd_signal"] = ema(out["macd"], 9)
 
@@ -467,15 +548,21 @@ def add_indicators(df):
 
     out["bb_mid"] = out["close"].rolling(20).mean()
     deviation = out["close"].rolling(20).std()
+
     out["bb_upper"] = out["bb_mid"] + 2 * deviation
     out["bb_lower"] = out["bb_mid"] - 2 * deviation
 
     out["volume_avg"] = out["volume"].rolling(20).mean()
+
     out["volume_ratio"] = (
         out["volume"] / out["volume_avg"].replace(0, np.nan)
     ).fillna(1.0)
 
-    return out.replace([np.inf, -np.inf], np.nan).dropna().reset_index(drop=True)
+    return (
+        out.replace([np.inf, -np.inf], np.nan)
+        .dropna()
+        .reset_index(drop=True)
+    )
 
 
 # ========================= MARKET ANALYSIS =========================
@@ -483,8 +570,10 @@ def add_indicators(df):
 def trend(row):
     if row["close"] > row["ema200"] and row["ema20"] > row["ema50"]:
         return "BUY"
+
     if row["close"] < row["ema200"] and row["ema20"] < row["ema50"]:
         return "SELL"
+
     return "NEUTRAL"
 
 
@@ -499,19 +588,23 @@ def analyse_market(frames, market_type):
     h1_bias = trend(h1)
     m15_bias = trend(m15)
 
+    support = float(frames["15m"]["low"].tail(30).min())
+    resistance = float(frames["15m"]["high"].tail(30).max())
+
     if h4_bias == "NEUTRAL" or h4_bias != h1_bias:
         return None, {
             "status": "WAIT",
             "reason": "4H and 1H trend not aligned",
             "bias": h4_bias,
-            "support": float(frames["15m"]["low"].tail(30).min()),
-            "resistance": float(frames["15m"]["high"].tail(30).max())
+            "support": support,
+            "resistance": resistance
         }
 
     direction = h4_bias
     bullish = direction == "BUY"
 
     setup = 0
+
     if bullish:
         setup += int(m15["close"] > m15["ema200"])
         setup += int(m15["ema20"] > m15["ema50"])
@@ -526,6 +619,7 @@ def analyse_market(frames, market_type):
             and m5["macd"] > m5["macd_signal"]
             and m5["plus_di"] > m5["minus_di"]
         )
+
     else:
         setup += int(m15["close"] < m15["ema200"])
         setup += int(m15["ema20"] < m15["ema50"])
@@ -543,29 +637,27 @@ def analyse_market(frames, market_type):
 
     strength_ok = m5["adx"] >= 15
     m15_ok = m15_bias == direction
+
     bb_ok = (
         m5["close"] > m5["bb_mid"]
         if bullish else m5["close"] < m5["bb_mid"]
     )
 
     volume_ok = True
+
     if market_type == "CRYPTO":
         volume_ok = (
             pd.notna(m5["volume_ratio"])
             and float(m5["volume_ratio"]) >= 0.8
         )
 
-    score = 0
-    score += 25
+    score = 25
     score += setup / 4 * 25
     score += min(15, max(0, (float(m5["adx"]) - 10) / 2))
     score += 15 if bb_ok else 0
     score += 10 if volume_ok else 0
     score += 10 if m15_ok else 0
     score = int(round(min(100, score)))
-
-    support = float(frames["15m"]["low"].tail(30).min())
-    resistance = float(frames["15m"]["high"].tail(30).max())
 
     analysis = {
         "status": "WAIT",
@@ -603,10 +695,18 @@ def analyse_market(frames, market_type):
 
     if bullish:
         stop = entry - risk
-        targets = [entry + risk * x for x in (1.5, 2.0, 3.0)]
+        targets = [
+            entry + risk * 1.5,
+            entry + risk * 2.0,
+            entry + risk * 3.0
+        ]
     else:
         stop = entry + risk
-        targets = [entry - risk * x for x in (1.5, 2.0, 3.0)]
+        targets = [
+            entry - risk * 1.5,
+            entry - risk * 2.0,
+            entry - risk * 3.0
+        ]
 
     signal = {
         "direction": direction,
@@ -633,48 +733,94 @@ def analyse_market(frames, market_type):
 
 def create_chart(df, label, market_type, analysis, signal=None, tick=None):
     view = df.tail(90).copy().reset_index(drop=True)
+
     fig, (ax, rax) = plt.subplots(
-        2, 1, figsize=(15, 9), sharex=True,
+        2, 1,
+        figsize=(15, 9),
+        sharex=True,
         gridspec_kw={"height_ratios": [4, 1]},
         facecolor="#0b1220"
     )
+
     for axis in (ax, rax):
         axis.set_facecolor("#0b1220")
         axis.tick_params(colors="#dbe4f0")
+
         for spine in axis.spines.values():
             spine.set_color("#334155")
+
         axis.grid(True, color="#334155", alpha=0.35)
 
     x = mdates.date2num(view["timestamp"].dt.to_pydatetime())
     width = (x[1] - x[0]) * 0.62 if len(x) > 1 else 0.003
+
     for i, row in view.iterrows():
         up = row["close"] >= row["open"]
         color = "#22c55e" if up else "#ef4444"
-        ax.vlines(x[i], row["low"], row["high"], color=color, linewidth=1.0)
+
+        ax.vlines(
+            x[i], row["low"], row["high"],
+            color=color, linewidth=1.0
+        )
+
         lower = min(row["open"], row["close"])
         height = max(abs(row["close"] - row["open"]), 1e-10)
-        ax.add_patch(plt.Rectangle((x[i]-width/2, lower), width, height,
-                                   facecolor=color, edgecolor=color, linewidth=.7))
+
+        ax.add_patch(
+            plt.Rectangle(
+                (x[i] - width / 2, lower),
+                width,
+                height,
+                facecolor=color,
+                edgecolor=color,
+                linewidth=.7
+            )
+        )
 
     ax.plot(x, view["ema20"], color="#38bdf8", linewidth=1.1, label="EMA 20")
     ax.plot(x, view["ema50"], color="#f59e0b", linewidth=1.1, label="EMA 50")
     ax.plot(x, view["ema200"], color="#a78bfa", linewidth=1.2, label="EMA 200")
 
-    support = float(analysis.get("support", view["low"].tail(30).min()))
-    resistance = float(analysis.get("resistance", view["high"].tail(30).max()))
-    ax.axhline(support, color="#22c55e", linestyle=":", linewidth=1.2, label="SUPPORT")
-    ax.axhline(resistance, color="#fb7185", linestyle=":", linewidth=1.2, label="RESISTANCE")
+    support = float(
+        analysis.get("support", view["low"].tail(30).min())
+    )
 
-    # Simple regression channel on recent closes.
+    resistance = float(
+        analysis.get("resistance", view["high"].tail(30).max())
+    )
+
+    ax.axhline(
+        support, color="#22c55e", linestyle=":",
+        linewidth=1.2, label="SUPPORT"
+    )
+
+    ax.axhline(
+        resistance, color="#fb7185", linestyle=":",
+        linewidth=1.2, label="RESISTANCE"
+    )
+
     n = min(45, len(view))
     recent = view.tail(n)
     xx = np.arange(n)
+
     coeff = np.polyfit(xx, recent["close"].to_numpy(), 1)
     mid = np.polyval(coeff, xx)
+
     residual = recent["close"].to_numpy() - mid
     band = float(np.nanstd(residual) * 1.5)
-    ax.plot(x[-n:], mid + band, color="#64748b", linestyle="--", linewidth=.8, alpha=.8)
-    ax.plot(x[-n:], mid - band, color="#64748b", linestyle="--", linewidth=.8, alpha=.8, label="TREND CHANNEL")
+
+    ax.plot(
+        x[-n:], mid + band,
+        color="#64748b", linestyle="--",
+        linewidth=.8, alpha=.8
+    )
+
+    ax.plot(
+        x[-n:], mid - band,
+        color="#64748b", linestyle="--",
+        linewidth=.8, alpha=.8,
+        label="TREND CHANNEL"
+    )
 
     if signal:
         levels = [
@@ -684,39 +830,117 @@ def create_chart(df, label, market_type, analysis, signal=None, tick=None):
             ("TP2", signal["targets"][1], "#16a34a"),
             ("TP3", signal["targets"][2], "#15803d")
         ]
-        for name, value, color in levels:
-            ax.axhline(value, color=color, linestyle="-.", linewidth=1.15)
-            ax.text(1.005, value, f" {name}  {fmt_price(value, market_type, tick)}",
-                    transform=ax.get_yaxis_transform(), color=color,
-                    fontsize=8, va="center", clip_on=False,
-                    bbox=dict(facecolor="#0b1220", edgecolor=color, alpha=.9, pad=2))
 
-    direction = (signal or {}).get("direction", analysis.get("bias", "WAIT"))
-    arrow_color = "#22c55e" if direction == "BUY" else "#ef4444" if direction == "SELL" else "#f59e0b"
-    ax.annotate(direction, xy=(0.04, 0.90), xycoords="axes fraction",
-                color=arrow_color, fontsize=14, fontweight="bold",
-                bbox=dict(boxstyle="round,pad=.35", fc="#111827", ec=arrow_color))
+        for name, value, color in levels:
+            ax.axhline(
+                value, color=color,
+                linestyle="-.", linewidth=1.15
+            )
+
+            ax.text(
+                1.005, value,
+                f" {name}  {fmt_price(value, market_type, tick)}",
+                transform=ax.get_yaxis_transform(),
+                color=color,
+                fontsize=8,
+                va="center",
+                clip_on=False,
+                bbox=dict(
+                    facecolor="#0b1220",
+                    edgecolor=color,
+                    alpha=.9,
+                    pad=2
+                )
+            )
+
+    direction = (
+        (signal or {}).get(
+            "direction",
+            analysis.get("bias", "WAIT")
+        )
+    )
+
+    arrow_color = (
+        "#22c55e" if direction == "BUY"
+        else "#ef4444" if direction == "SELL"
+        else "#f59e0b"
+    )
+
+    ax.annotate(
+        direction,
+        xy=(0.04, 0.90),
+        xycoords="axes fraction",
+        color=arrow_color,
+        fontsize=14,
+        fontweight="bold",
+        bbox=dict(
+            boxstyle="round,pad=.35",
+            fc="#111827",
+            ec=arrow_color
+        )
+    )
 
     rax.plot(x, view["rsi"], color="#c084fc", linewidth=1.1, label="RSI 14")
     rax.axhline(70, color="#ef4444", linestyle=":", linewidth=.8)
     rax.axhline(50, color="#94a3b8", linestyle=":", linewidth=.8)
     rax.axhline(30, color="#22c55e", linestyle=":", linewidth=.8)
+
     rax.set_ylim(0, 100)
     rax.set_ylabel("RSI", color="#dbe4f0")
 
-    title = f"{label} | {direction} | SCORE {analysis.get('score', 0)}/100"
-    ax.set_title(title, color="#f8fafc", fontsize=14, fontweight="bold", pad=12)
+    title = (
+        f"{label} | {direction} | "
+        f"SCORE {analysis.get('score', 0)}/100"
+    )
+
+    ax.set_title(
+        title,
+        color="#f8fafc",
+        fontsize=14,
+        fontweight="bold",
+        pad=12
+    )
+
     ax.xaxis_date()
-    ax.xaxis.set_major_formatter(mdates.DateFormatter("%m-%d %H:%M", tz=timezone.utc))
+    ax.xaxis.set_major_formatter(
+        mdates.DateFormatter("%m-%d %H:%M", tz=timezone.utc)
+    )
+
     ax.tick_params(axis="x", rotation=20)
-    ax.legend(loc="upper left", fontsize=7, ncol=3, facecolor="#111827", labelcolor="#e2e8f0")
-    fig.subplots_adjust(left=.07, right=.79, top=.91, bottom=.12, hspace=.08)
-    fig.text(.80, .02, "UTC chart time | Technical analysis only", color="#94a3b8", fontsize=8)
+
+    ax.legend(
+        loc="upper left",
+        fontsize=7,
+        ncol=3,
+        facecolor="#111827",
+        labelcolor="#e2e8f0"
+    )
+
+    fig.subplots_adjust(
+        left=.07, right=.79,
+        top=.91, bottom=.12,
+        hspace=.08
+    )
+
+    fig.text(
+        .80, .02,
+        "UTC chart time | Technical analysis only",
+        color="#94a3b8",
+        fontsize=8
+    )
 
     buffer = io.BytesIO()
-    fig.savefig(buffer, format="png", dpi=150, facecolor=fig.get_facecolor())
+
+    fig.savefig(
+        buffer,
+        format="png",
+        dpi=150,
+        facecolor=fig.get_facecolor()
+    )
+
     plt.close(fig)
     buffer.seek(0)
+
     return buffer.getvalue()
 
 
@@ -726,22 +950,20 @@ def price_text(value, market_type, tick=None):
     return fmt_price(value, market_type, tick)
 
 
-def analysis_message(label, market_type, analysis, source):
-    return (
-        f"{label} | {analysis.get('status')}\n"
-        f"Direction: {analysis.get('bias')} | Score: {analysis.get('score', 0)}/100\n"
-        f"Support: {price_text(analysis['support'], market_type)} | "
-        f"Resistance: {price_text(analysis['resistance'], market_type)}\n"
-        f"Reason: {analysis.get('reason')} | Source: {source}"
-    )
-
-
 def entry_message(label, market_type, signal, tick=None):
     start = datetime.now(TZ)
     minutes = expected_tp1_minutes(signal)
     expected = start + timedelta(minutes=minutes)
-    direction_emoji = "🟢 BUY" if signal["direction"] == "BUY" else "🔴 SELL"
-    explanation = sinhala_reason(signal["direction"], signal["score"])
+
+    direction_emoji = (
+        "🟢 BUY" if signal["direction"] == "BUY"
+        else "🔴 SELL"
+    )
+
+    explanation = sinhala_reason(
+        signal["direction"], signal["score"]
+    )
+
     return (
         f"🚨 SUPREME {market_type} SIGNAL 🚨\n"
         f"━━━━━━━━━━━━━━━━━━\n"
@@ -770,156 +992,321 @@ def entry_message(label, market_type, signal, tick=None):
 
 # ========================= FOLLOW-UP MONITOR =========================
 
-def monitor_signal(label, market_type, frames, state, current_price, tick=None):
+def monitor_signal(
+    label, market_type, frames, state, current_price, tick=None
+):
     active_map = state.setdefault("active_signals", {})
     key = label.replace("/", "_")
     active = active_map.get(key)
+
     if not isinstance(active, dict):
         return
 
     direction = active["direction"]
     stop = float(active["stop"])
     targets = [float(x) for x in active["targets"]]
+
     h4_bias = trend(frames["4h"].iloc[-1])
     h1_bias = trend(frames["1h"].iloc[-1])
 
     if direction == "BUY":
         if current_price <= stop:
-            status, reason = "SL HIT", "السعر وصل إلى وقف الخسارة"
+            status = "SL HIT"
+            reason = "මිල Stop Loss මට්ටමට ළඟා වුණා"
+
         elif current_price >= targets[2]:
-            status, reason = "TP3 HIT", "وصل السعر إلى الهدف الثالث"
+            status = "TP3 HIT"
+            reason = "මිල තුන්වන ලාභ ඉලක්කයට ළඟා වුණා"
+
         elif current_price >= targets[1]:
             active["tp2_hit"] = True
             active["tp1_hit"] = True
-            status, reason = "TP2 HIT", "وصل السعر إلى الهدف الثاني"
+            status = "TP2 HIT"
+            reason = "මිල දෙවන ලාභ ඉලක්කයට ළඟා වුණා"
+
         elif current_price >= targets[0]:
             active["tp1_hit"] = True
-            status, reason = "TP1 HIT", "وصل السعر إلى الهدف الأول"
+            status = "TP1 HIT"
+            reason = "මිල පළමු ලාභ ඉලක්කයට ළඟා වුණා"
+
         elif active.get("tp2_hit"):
-            status, reason = "TP2 HIT", "الهدف الثاني تحقق سابقاً"
+            status = "TP2 HIT"
+            reason = "දෙවන ලාභ ඉලක්කය කලින් සම්පූර්ණ වුණා"
+
         elif active.get("tp1_hit"):
-            status, reason = "TP1 HIT", "الهدف الأول تحقق سابقاً"
+            status = "TP1 HIT"
+            reason = "පළමු ලාභ ඉලක්කය කලින් සම්පූර්ණ වුණා"
+
         elif h4_bias != "BUY" or h1_bias != "BUY":
-            status, reason = "INVALIDATED", "تغير اتجاه 4H أو 1H"
+            status = "INVALIDATED"
+            reason = "4H හෝ 1H ප්‍රවණතාව වෙනස් වුණා"
+
         else:
-            status, reason = "STILL VALID", "الإشارة ما زالت صالحة حسب شروط المتابعة"
+            status = "STILL VALID"
+            reason = "දැනට සංඥාවේ ප්‍රධාන කොන්දේසි තවමත් පවතී"
+
     else:
         if current_price >= stop:
-            status, reason = "SL HIT", "السعر وصل إلى وقف الخسارة"
+            status = "SL HIT"
+            reason = "මිල Stop Loss මට්ටමට ළඟා වුණා"
+
         elif current_price <= targets[2]:
-            status, reason = "TP3 HIT", "وصل السعر إلى الهدف الثالث"
+            status = "TP3 HIT"
+            reason = "මිල තුන්වන ලාභ ඉලක්කයට ළඟා වුණා"
+
         elif current_price <= targets[1]:
             active["tp2_hit"] = True
             active["tp1_hit"] = True
-            status, reason = "TP2 HIT", "وصل السعر إلى الهدف الثاني"
+            status = "TP2 HIT"
+            reason = "මිල දෙවන ලාභ ඉලක්කයට ළඟා වුණා"
+
         elif current_price <= targets[0]:
             active["tp1_hit"] = True
-            status, reason = "TP1 HIT", "وصل السعر إلى الهدف الأول"
+            status = "TP1 HIT"
+            reason = "මිල පළමු ලාභ ඉලක්කයට ළඟා වුණා"
+
         elif active.get("tp2_hit"):
-            status, reason = "TP2 HIT", "الهدف الثاني تحقق سابقاً"
+            status = "TP2 HIT"
+            reason = "දෙවන ලාභ ඉලක්කය කලින් සම්පූර්ණ වුණා"
+
         elif active.get("tp1_hit"):
-            status, reason = "TP1 HIT", "الهدف الأول تحقق سابقاً"
+            status = "TP1 HIT"
+            reason = "පළමු ලාභ ඉලක්කය කලින් සම්පූර්ණ වුණා"
+
         elif h4_bias != "SELL" or h1_bias != "SELL":
-            status, reason = "INVALIDATED", "تغير اتجاه 4H أو 1H"
+            status = "INVALIDATED"
+            reason = "4H හෝ 1H ප්‍රවණතාව වෙනස් වුණා"
+
         else:
-            status, reason = "STILL VALID", "الإشارة ما زالت صالحة حسب شروط المتابعة"
+            status = "STILL VALID"
+            reason = "දැනට සංඥාවේ ප්‍රධාන කොන්දේසි තවමත් පවතී"
 
     old = active.get("last_status", "ENTRY CONFIRMED")
-    # Don't send repetitive STILL VALID messages; send only meaningful status changes.
+
     if status != old and status != "STILL VALID":
         msg = (
-            f"📊 SIGNAL UPDATE\n{label} — {direction}\n"
+            f"📊 SIGNAL UPDATE\n"
+            f"{label} — {direction}\n"
             f"Status: {status}\n"
             f"Current Price: {price_text(current_price, market_type, tick)}\n"
-            f"Reason: {reason}\nTime: {sl_time()} SLT"
+            f"Reason: {reason}\n"
+            f"Time: {sl_time()} SLT"
         )
+
         if send_text(msg):
             active["last_status"] = status
+
     elif status == "STILL VALID":
         active["last_status"] = status
 
     active["last_update"] = now().isoformat()
+
     if status in ("SL HIT", "TP3 HIT", "INVALIDATED"):
         active_map.pop(key, None)
 
 
 # ========================= MARKET PROCESSING =========================
 
-def process_market(label, market_type, frames, source, state, current_price,
-                   provider=None, market=None, tick=None):
+def process_market(
+    label,
+    market_type,
+    frames,
+    source,
+    state,
+    current_price,
+    provider=None,
+    market=None,
+    tick=None
+):
     key = label.replace("/", "_")
-    monitor_signal(label, market_type, frames, state, current_price, tick)
+
+    monitor_signal(
+        label, market_type, frames, state, current_price, tick
+    )
+
     signal, analysis = analyse_market(frames, market_type)
 
     active_map = state.setdefault("active_signals", {})
+
     if key in active_map:
-        log.info("%s: active signal is still being monitored", label)
-        return
-    if not signal:
-        log.info("%s WAIT: %s", label, analysis.get("reason"))
+        log.info(
+            "%s: active signal is still being monitored",
+            label
+        )
         return
 
-    drift = abs(current_price - signal["entry"]) / max(signal["entry"], 1e-12)
+    if not signal:
+        log.info(
+            "%s WAIT: %s",
+            label,
+            analysis.get("reason")
+        )
+        return
+
+    if state.get(f"{key}_last_signal") == signal.get("candle_id"):
+        log.info(
+            "%s: this 5M candle has already generated a signal; skipping duplicate",
+            label
+        )
+        return
+
+    drift = abs(current_price - signal["entry"]) / max(
+        signal["entry"], 1e-12
+    )
+
     if drift > MAX_ENTRY_DRIFT_PCT:
-        log.info("%s: live price drift too large; no signal", label)
+        log.info(
+            "%s: live price drift too large; no signal",
+            label
+        )
         return
 
     signal["entry"] = float(current_price)
     risk = float(signal["atr"]) * ATR_MULTIPLIER
+
     if signal["direction"] == "BUY":
         signal["stop"] = current_price - risk
-        signal["targets"] = [current_price + risk*x for x in (1.5, 2.0, 3.0)]
+        signal["targets"] = [
+            current_price + risk * x for x in (1.5, 2.0, 3.0)
+        ]
+
         if tick:
-            signal["stop"] = round_tick(signal["stop"], tick, ROUND_FLOOR)
-            signal["targets"] = [round_tick(x, tick, ROUND_CEILING) for x in signal["targets"]]
+            signal["stop"] = round_tick(
+                signal["stop"], tick, ROUND_FLOOR
+            )
+
+            signal["targets"] = [
+                round_tick(x, tick, ROUND_CEILING)
+                for x in signal["targets"]
+            ]
+
     else:
         signal["stop"] = current_price + risk
-        signal["targets"] = [current_price - risk*x for x in (1.5, 2.0, 3.0)]
-        if tick:
-            signal["stop"] = round_tick(signal["stop"], tick, ROUND_CEILING)
-            signal["targets"] = [round_tick(x, tick, ROUND_FLOOR) for x in signal["targets"]]
-    if tick:
-        signal["entry"] = round_tick(signal["entry"], tick, ROUND_HALF_UP)
+        signal["targets"] = [
+            current_price - risk * x for x in (1.5, 2.0, 3.0)
+        ]
 
-    # Re-check strict price ordering after rounding.
+        if tick:
+            signal["stop"] = round_tick(
+                signal["stop"], tick, ROUND_CEILING
+            )
+
+            signal["targets"] = [
+                round_tick(x, tick, ROUND_FLOOR)
+                for x in signal["targets"]
+            ]
+
+    if tick:
+        signal["entry"] = round_tick(
+            signal["entry"], tick, ROUND_HALF_UP
+        )
+
     if signal["direction"] == "BUY":
-        valid = signal["stop"] < signal["entry"] < signal["targets"][0] < signal["targets"][1] < signal["targets"][2]
+        valid = (
+            signal["stop"] < signal["entry"]
+            < signal["targets"][0]
+            < signal["targets"][1]
+            < signal["targets"][2]
+        )
     else:
-        valid = signal["stop"] > signal["entry"] > signal["targets"][0] > signal["targets"][1] > signal["targets"][2]
+        valid = (
+            signal["stop"] > signal["entry"]
+            > signal["targets"][0]
+            > signal["targets"][1]
+            > signal["targets"][2]
+        )
+
     if not valid:
-        log.warning("%s skipped: rounded levels are invalid", label)
+        log.warning(
+            "%s skipped: rounded levels are invalid",
+            label
+        )
         return
 
-    signal["rsi"] = float(frames["5m"].iloc[-1]["rsi"])
-    signal["adx"] = float(frames["5m"].iloc[-1]["adx"])
+    signal["rsi"] = float(
+        frames["5m"].iloc[-1]["rsi"]
+    )
+
+    signal["adx"] = float(
+        frames["5m"].iloc[-1]["adx"]
+    )
+
     signal["last_status"] = "ENTRY CONFIRMED"
-    chart = create_chart(frames["5m"], label, market_type, analysis, signal, tick)
-    caption = entry_message(label, market_type, signal, tick)
-    if send_photo(chart, caption):
+
+    chart = create_chart(
+        frames["5m"],
+        label,
+        market_type,
+        analysis,
+        signal,
+        tick
+    )
+
+    caption = entry_message(
+        label,
+        market_type,
+        signal,
+        tick
+    )
+
+    delivered = send_photo(chart, caption)
+
+    if not delivered:
+        log.warning(
+            "%s: chart photo delivery failed; trying text-only signal",
+            label
+        )
+
+        delivered = send_text(
+            caption +
+            "\n\n📷 Chart image could not be attached; signal details are above."
+        )
+
+    if delivered:
         signal["market_key"] = key
         signal["last_status"] = "ENTRY CONFIRMED"
+
         active_map[key] = signal
         state[f"{key}_last_signal"] = signal.get("candle_id")
+
         log.info("%s entry signal sent", label)
+
+    else:
+        log.error(
+            "%s: Telegram could not deliver either chart or text signal",
+            label
+        )
 
 
 # ========================= LIVE PRICES =========================
 
 def get_crypto_price(market, provider):
     if provider == "BINANCE":
-        data = http_get(f"{BINANCE_URL}/fapi/v1/ticker/price", {"symbol": market["binance"]})
+        data = http_get(
+            f"{BINANCE_URL}/fapi/v1/ticker/price",
+            {"symbol": market["binance"]}
+        )
         return float(data["price"])
+
     if provider == "OKX":
-        data = http_get(f"{OKX_URL}/api/v5/market/ticker", {"instId": market["okx"]})
+        data = http_get(
+            f"{OKX_URL}/api/v5/market/ticker",
+            {"instId": market["okx"]}
+        )
         return float(data["data"][0]["last"])
-    data = http_get(f"{BYBIT_URL}/v5/market/tickers", {
-        "category": "linear", "symbol": market["binance"]
-    })
+
+    data = http_get(
+        f"{BYBIT_URL}/v5/market/tickers",
+        {
+            "category": "linear",
+            "symbol": market["binance"]
+        }
+    )
+
     return float(data["result"]["list"][0]["lastPrice"])
 
 
 def get_gold_live_price(frames):
-    # Twelve Data intraday endpoint supplies the latest completed 5m candle.
     return float(frames["5m"].iloc[-1]["close"])
 
 
@@ -927,8 +1314,12 @@ def get_gold_live_price(frames):
 
 def main():
     log.info("Starting SUPREME BOT v%s", BOT_VERSION)
+
     if not TOKEN or not CHAT_ID:
-        raise RuntimeError("Missing TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID")
+        raise RuntimeError(
+            "Missing TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID"
+        )
+
     state = load_state()
     state.setdefault("active_signals", {})
 
@@ -936,29 +1327,60 @@ def main():
         for market in MARKETS:
             try:
                 frames, source = get_crypto_frames(market)
-                # Use live price and tick size from the same exchange as candles.
+
                 provider = source
                 live_price = get_crypto_price(market, provider)
                 tick = price_tick(market, provider)
+
                 if not tick:
-                    raise RuntimeError(f"Cannot verify tick size for {market['label']}")
-                process_market(market["label"], "CRYPTO", frames, source,
-                               state, live_price, provider, market, tick)
+                    raise RuntimeError(
+                        f"Cannot verify tick size for {market['label']}"
+                    )
+
+                process_market(
+                    market["label"],
+                    "CRYPTO",
+                    frames,
+                    source,
+                    state,
+                    live_price,
+                    provider,
+                    market,
+                    tick
+                )
+
             except Exception:
-                log.exception("Crypto scan failed: %s", market["label"])
+                log.exception(
+                    "Crypto scan failed: %s",
+                    market["label"]
+                )
+
             time.sleep(1)
 
     if ENABLE_GOLD:
         try:
             frames, source = get_gold_frames()
             gold_price = get_gold_live_price(frames)
-            process_market("XAU/USD GOLD", "GOLD", frames, source,
-                           state, gold_price, tick="0.01")
+
+            process_market(
+                "XAU/USD GOLD",
+                "GOLD",
+                frames,
+                source,
+                state,
+                gold_price,
+                tick="0.01"
+            )
+
         except Exception:
             log.exception("Gold scan failed")
 
     save_state(state)
-    log.info("Scan completed at %s SLT", sl_time())
+
+    log.info(
+        "Scan completed at %s SLT",
+        sl_time()
+    )
 
 
 if __name__ == "__main__":
