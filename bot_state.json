@@ -29,7 +29,26 @@
   "CRYPTO_MOODENG-USDT-SWAP": "CRYPTO|MOODENG / USDT|\ud83d\udfe2 BUY|2026-11-26 10:25:00 SLT",
   "CRYPTO_ETH-USDT-SWAP": "\ud83d\udccc <b>DIRECTION:</b> \ud83d\udd34 SELL|\ud83d\udd6f <b>LAST COMPLETED 5M CANDLE:</b> 2026-11-29 13:40:00 SLT",
   "CRYPTO_BTC-USDT-SWAP": "\ud83d\udccc <b>DIRECTION:</b> \ud83d\udd34 SELL|\ud83d\udd6f <b>LAST COMPLETED 5M CANDLE:</b> 2026-11-29 14:45:00 SLT",
-  "BTC_USDT_analysis": "WAIT|SELL|4H and 1H trend not aligned|2026-11-30T10:45:00+00:00",
-  "ETH_USDT_analysis": "WAIT|SELL|4H and 1H trend not aligned|2026-11-30T11:00:00+00:00",
-  "XRP_USDT_analysis": "WAIT|SELL|15M setup not aligned|2026-11-30T11:00:00+00:00"
+  "BTC_USDT_analysis": "WAIT|SELL|4H and 1H trend not aligned|2026-11-30T12:00:00+00:00",
+  "ETH_USDT_analysis": "WAIT|SELL|4H and 1H trend not aligned|2026-11-30T12:00:00+00:00",
+  "XRP_USDT_analysis": "ENTRY CONFIRMED|SELL|All required confirmations passed|2026-11-30T12:00:00+00:00",
+  "active": {
+    "direction": "SELL",
+    "entry": 0.9366,
+    "stop": 0.9394150790841842,
+    "targets": [
+      0.9323773813737236,
+      0.9309698418316315,
+      0.9281547627474472
+    ],
+    "score": 92,
+    "atr": 0.0018767193894561633,
+    "candle_id": "2026-11-30T12:20:00+00:00",
+    "created_at": "2026-11-30T12:28:14.833148+00:00",
+    "status": "ACTIVE",
+    "last_update": "2026-11-30T12:28:14.833153+00:00",
+    "tp1_hit": false,
+    "tp2_hit": false,
+    "last_status": "ENTRY CONFIRMED"
+  }
 }
