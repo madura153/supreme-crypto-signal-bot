@@ -29,7 +29,7 @@
   "CRYPTO_MOODENG-USDT-SWAP": "CRYPTO|MOODENG / USDT|\ud83d\udfe2 BUY|2026-11-26 10:25:00 SLT",
   "CRYPTO_ETH-USDT-SWAP": "\ud83d\udccc <b>DIRECTION:</b> \ud83d\udd34 SELL|\ud83d\udd6f <b>LAST COMPLETED 5M CANDLE:</b> 2026-11-29 13:40:00 SLT",
   "CRYPTO_BTC-USDT-SWAP": "\ud83d\udccc <b>DIRECTION:</b> \ud83d\udd34 SELL|\ud83d\udd6f <b>LAST COMPLETED 5M CANDLE:</b> 2026-11-29 14:45:00 SLT",
-  "BTC_USDT_analysis": "WAIT|SELL|4H and 1H trend not aligned|2026-11-30T02:30:00+00:00",
-  "ETH_USDT_analysis": "WAIT|SELL|15M setup not aligned|2026-11-30T02:30:00+00:00",
-  "XRP_USDT_analysis": "WAIT|SELL|15M setup not aligned|2026-11-30T02:30:00+00:00"
+  "BTC_USDT_analysis": "WAIT|SELL|4H and 1H trend not aligned|2026-11-30T03:45:00+00:00",
+  "ETH_USDT_analysis": "WAIT|SELL|15M setup not aligned|2026-11-30T03:45:00+00:00",
+  "XRP_USDT_analysis": "WAIT|SELL|4H and 1H trend not aligned|2026-11-30T03:45:00+00:00"
 }
