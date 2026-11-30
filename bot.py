@@ -1,6 +1,6 @@
 """
-SUPREME CRYPTO + GOLD SIGNAL BOT
-Version 7.1
+SUPREME CRYPTO SIGNAL BOT
+Version 7.2
 Signal-only bot. Does NOT place trades.
 """
 
@@ -23,14 +23,11 @@ import matplotlib.dates as mdates
 
 # ========================= SETTINGS =========================
 
-BOT_VERSION = "7.1"
+BOT_VERSION = "7.2"
 
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
 CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "").strip()
-TWELVEDATA_KEY = os.getenv("TWELVEDATA_API_KEY", "").strip()
-
 ENABLE_CRYPTO = os.getenv("ENABLE_CRYPTO", "true").lower() == "true"
-ENABLE_GOLD = os.getenv("ENABLE_GOLD", "true").lower() == "true"
 
 MIN_SIGNAL_SCORE = int(os.getenv("MIN_SIGNAL_SCORE", "78"))
 MIN_CANDLES = 220
@@ -40,12 +37,11 @@ ATR_MULTIPLIER = 1.5
 STATE_FILE = "bot_state.json"
 TZ = timezone(timedelta(hours=5, minutes=30))
 
-TIMEFRAMES = ["4h", "1h", "15m", "5m"]
+TIMEFRAMES = ["4h", "1h", "5m"]
 
 BINANCE_URL = "https://fapi.binance.com"
 OKX_URL = "https://www.okx.com"
 BYBIT_URL = "https://api.bybit.com"
-TWELVEDATA_URL = "https://api.twelvedata.com/time_series"
 
 MARKETS = [
     {"label": "BTC/USDT", "binance": "BTCUSDT", "okx": "BTC-USDT-SWAP"},
@@ -95,6 +91,7 @@ def send_text(message):
             data={
                 "chat_id": CHAT_ID,
                 "text": message,
+                "parse_mode": "HTML",
                 "disable_web_page_preview": True
             },
             timeout=25
@@ -120,15 +117,16 @@ def send_photo(image_bytes, caption):
 
     try:
         # Telegram photo captions have a 1024-character limit.
-        short_caption = caption[:950]
+        short_caption = caption[:950] if caption else ""
+
+        photo_data = {"chat_id": CHAT_ID}
+        if short_caption:
+            photo_data["caption"] = short_caption
+            photo_data["parse_mode"] = "HTML"
 
         response = SESSION.post(
             f"https://api.telegram.org/bot{TOKEN}/sendPhoto",
-            data={
-                "chat_id": CHAT_ID,
-                "caption": short_caption,
-                "parse_mode": "HTML"
-            },
+            data=photo_data,
             files={
                 "photo": ("analysis.png", image_bytes, "image/png")
             },
@@ -188,7 +186,6 @@ def to_frame(rows):
 def timeframe_duration(tf):
     return {
         "5m": timedelta(minutes=5),
-        "15m": timedelta(minutes=15),
         "1h": timedelta(hours=1),
         "4h": timedelta(hours=4)
     }[tf]
@@ -259,23 +256,6 @@ def expected_tp1_minutes(signal):
     return int(max(15, min(2880, round(estimate))))
 
 
-def sinhala_reason(direction, score):
-    if direction == "BUY":
-        return (
-            "4H සහ 1H ප්‍රධාන ප්‍රවණතාව ඉහළට ගැළපේ. "
-            "15M සැකසුම සහ 5M ඇතුළුවීමේ තහවුරු කිරීම, "
-            "EMA/RSI/MACD/ADX සහ වෙළුම් දත්ත එකට සලකා බැලූ විට "
-            f"BUY පැත්තට සහාය ලැබේ. ලකුණු {score}/100."
-        )
-
-    return (
-        "4H සහ 1H ප්‍රධාන ප්‍රවණතාව පහළට ගැළපේ. "
-        "15M සැකසුම සහ 5M ඇතුළුවීමේ තහවුරු කිරීම, "
-        "EMA/RSI/MACD/ADX සහ වෙළුම් දත්ත එකට සලකා බැලූ විට "
-        f"SELL පැත්තට සහාය ලැබේ. ලකුණු {score}/100."
-    )
-
-
 def closed_candles(df, tf):
     if df.empty:
         return df
@@ -310,7 +290,6 @@ def get_okx(symbol, tf):
     interval = {
         "4h": "4H",
         "1h": "1H",
-        "15m": "15m",
         "5m": "5m"
     }[tf]
 
@@ -340,7 +319,6 @@ def get_bybit(symbol, tf):
     interval = {
         "4h": "240",
         "1h": "60",
-        "15m": "15",
         "5m": "5"
     }[tf]
 
@@ -402,62 +380,6 @@ def get_crypto_frames(market):
     raise RuntimeError(
         "All crypto sources failed: " + " | ".join(errors)
     )
-
-
-def get_gold_frames():
-    if not TWELVEDATA_KEY:
-        raise RuntimeError("TWELVEDATA_API_KEY missing")
-
-    intervals = {
-        "4h": "4h",
-        "1h": "1h",
-        "15m": "15min",
-        "5m": "5min"
-    }
-
-    frames = {}
-
-    for tf, interval in intervals.items():
-        data = http_get(
-            TWELVEDATA_URL,
-            {
-                "symbol": "XAU/USD",
-                "interval": interval,
-                "outputsize": 500,
-                "apikey": TWELVEDATA_KEY,
-                "timezone": "UTC"
-            }
-        )
-
-        if "values" not in data:
-            raise RuntimeError(
-                f"Twelve Data error: {data.get('message', data)}"
-            )
-
-        rows = []
-
-        for item in data["values"]:
-            rows.append([
-                pd.to_datetime(item["datetime"], utc=True),
-                item["open"],
-                item["high"],
-                item["low"],
-                item["close"],
-                item.get("volume", 0) or 0
-            ])
-
-        df = closed_candles(to_frame(rows), tf)
-
-        if df is None or len(df) < MIN_CANDLES:
-            count = 0 if df is None else len(df)
-            raise RuntimeError(
-                f"Gold {tf}: insufficient candles ({count})"
-            )
-
-        frames[tf] = add_indicators(df)
-        time.sleep(0.3)
-
-    return frames, "TWELVE DATA"
 
 
 # ========================= INDICATORS =========================
@@ -577,155 +499,174 @@ def trend(row):
     return "NEUTRAL"
 
 
+def _pivot_points(df, kind, radius=4):
+    values = df["high" if kind == "high" else "low"].to_numpy(dtype=float)
+    points = []
+    for i in range(radius, len(values) - radius):
+        window = values[i-radius:i+radius+1]
+        if kind == "high" and values[i] == np.max(window):
+            points.append((i, float(values[i])))
+        elif kind == "low" and values[i] == np.min(window):
+            points.append((i, float(values[i])))
+    # Collapse adjacent equal/near-equal pivots into the more extreme point.
+    cleaned = []
+    for point in points:
+        if cleaned and point[0] - cleaned[-1][0] <= radius:
+            old = cleaned[-1]
+            better = point[1] > old[1] if kind == "high" else point[1] < old[1]
+            if better:
+                cleaned[-1] = point
+        else:
+            cleaned.append(point)
+    return cleaned
+
+
+def detect_confirmed_pattern(df, direction):
+    """Detect a small set of classical patterns only after neckline confirmation."""
+    view = df.tail(90).reset_index(drop=True)
+    highs = _pivot_points(view, "high")
+    lows = _pivot_points(view, "low")
+    last_close = float(view.iloc[-1]["close"])
+    tolerance = 0.018
+    candidates = []
+
+    if direction == "BUY":
+        # Double bottom: search recent pivot pairs, not only the last two noisy pivots.
+        for i in range(max(0, len(lows)-7), len(lows)):
+            for j in range(i+1, len(lows)):
+                a, b = lows[i], lows[j]
+                if b[0]-a[0] < 8 or b[0] >= len(view)-2:
+                    continue
+                between = [x for x in highs if a[0] < x[0] < b[0]]
+                if not between:
+                    continue
+                neck = max(between, key=lambda x: x[1])
+                similar = abs(a[1]-b[1]) / max(a[1], b[1]) <= tolerance
+                no_deeper_head = not any(x[1] < min(a[1], b[1]) * (1 - 0.005) for x in lows if a[0] < x[0] < b[0])
+                if similar and no_deeper_head and last_close > neck[1]:
+                    candidates.append((b[0], {"name":"Double Bottom", "bias":"BUY", "points":[a, neck, b], "neckline":neck[1], "breakout_index":len(view)-1}))
+        if candidates:
+            return max(candidates, key=lambda item:item[0])[1]
+
+        # Inverse head and shoulders: shoulders similar, middle low is the head.
+        recent_lows = lows[-8:]
+        for i in range(len(recent_lows)):
+            for j in range(i+1, len(recent_lows)):
+                for k in range(j+1, len(recent_lows)):
+                    a, head, b = recent_lows[i], recent_lows[j], recent_lows[k]
+                    left_highs = [x for x in highs if a[0] < x[0] < head[0]]
+                    right_highs = [x for x in highs if head[0] < x[0] < b[0]]
+                    shoulders_close = abs(a[1]-b[1]) / max(a[1], b[1]) <= tolerance
+                    if left_highs and right_highs and head[1] < min(a[1], b[1]) and shoulders_close and b[0] < len(view)-2:
+                        neckline = (left_highs[-1][1]+right_highs[0][1])/2
+                        if last_close > neckline:
+                            candidates.append((b[0], {"name":"Inverse Head & Shoulders", "bias":"BUY", "points":[a,left_highs[-1],head,right_highs[0],b], "neckline":neckline, "breakout_index":len(view)-1}))
+        if candidates:
+            return max(candidates, key=lambda item:item[0])[1]
+
+    else:
+        # Double top.
+        for i in range(max(0, len(highs)-7), len(highs)):
+            for j in range(i+1, len(highs)):
+                a, b = highs[i], highs[j]
+                if b[0]-a[0] < 8 or b[0] >= len(view)-2:
+                    continue
+                between = [x for x in lows if a[0] < x[0] < b[0]]
+                if not between:
+                    continue
+                neck = min(between, key=lambda x:x[1])
+                similar = abs(a[1]-b[1]) / max(a[1], b[1]) <= tolerance
+                no_higher_head = not any(x[1] > max(a[1], b[1]) * (1 + 0.005) for x in highs if a[0] < x[0] < b[0])
+                if similar and no_higher_head and last_close < neck[1]:
+                    candidates.append((b[0], {"name":"Double Top", "bias":"SELL", "points":[a,neck,b], "neckline":neck[1], "breakout_index":len(view)-1}))
+        if candidates:
+            return max(candidates, key=lambda item:item[0])[1]
+
+        # Head and shoulders.
+        recent_highs = highs[-8:]
+        for i in range(len(recent_highs)):
+            for j in range(i+1, len(recent_highs)):
+                for k in range(j+1, len(recent_highs)):
+                    a, head, b = recent_highs[i], recent_highs[j], recent_highs[k]
+                    left_lows = [x for x in lows if a[0] < x[0] < head[0]]
+                    right_lows = [x for x in lows if head[0] < x[0] < b[0]]
+                    shoulders_close = abs(a[1]-b[1]) / max(a[1], b[1]) <= tolerance
+                    if left_lows and right_lows and head[1] > max(a[1], b[1]) and shoulders_close and b[0] < len(view)-2:
+                        neckline = (left_lows[-1][1]+right_lows[0][1])/2
+                        if last_close < neckline:
+                            candidates.append((b[0], {"name":"Head & Shoulders", "bias":"SELL", "points":[a,left_lows[-1],head,right_lows[0],b], "neckline":neckline, "breakout_index":len(view)-1}))
+        if candidates:
+            return max(candidates, key=lambda item:item[0])[1]
+    return None
+
+
 def analyse_market(frames, market_type):
     h4 = frames["4h"].iloc[-1]
     h1 = frames["1h"].iloc[-1]
-    m15 = frames["15m"].iloc[-1]
     m5 = frames["5m"].iloc[-1]
     prev5 = frames["5m"].iloc[-2]
 
     h4_bias = trend(h4)
     h1_bias = trend(h1)
-    m15_bias = trend(m15)
-
-    support = float(frames["15m"]["low"].tail(30).min())
-    resistance = float(frames["15m"]["high"].tail(30).max())
+    support = float(frames["5m"]["low"].tail(60).min())
+    resistance = float(frames["5m"]["high"].tail(60).max())
 
     if h4_bias == "NEUTRAL" or h4_bias != h1_bias:
-        return None, {
-            "status": "WAIT",
-            "reason": "4H and 1H trend not aligned",
-            "bias": h4_bias,
-            "support": support,
-            "resistance": resistance
-        }
+        return None, {"status":"WAIT", "reason":"4H and 1H trend not aligned", "bias":h4_bias, "support":support, "resistance":resistance}
 
     direction = h4_bias
     bullish = direction == "BUY"
-
-    setup = 0
+    pattern = detect_confirmed_pattern(frames["5m"], direction)
+    if not pattern:
+        return None, {"status":"WAIT", "reason":"No confirmed price pattern / breakout", "bias":direction, "support":support, "resistance":resistance}
 
     if bullish:
-        setup += int(m15["close"] > m15["ema200"])
-        setup += int(m15["ema20"] > m15["ema50"])
-        setup += int(42 <= m15["rsi"] <= 68)
-        setup += int(m15["macd"] > m15["macd_signal"])
-
-        trigger = (
-            m5["close"] > m5["open"]
-            and m5["close"] > m5["ema20"]
-            and m5["close"] > prev5["high"]
-            and m5["rsi"] >= 50
-            and m5["macd"] > m5["macd_signal"]
-            and m5["plus_di"] > m5["minus_di"]
-        )
-
+        trigger = (m5["close"] > m5["open"] and m5["close"] > prev5["high"] and m5["rsi"] >= 50 and m5["macd"] > m5["macd_signal"] and m5["plus_di"] > m5["minus_di"])
+        momentum_ok = h1["rsi"] >= 45 and h1["macd"] > h1["macd_signal"]
+        direction_strength = m5["plus_di"] > m5["minus_di"]
     else:
-        setup += int(m15["close"] < m15["ema200"])
-        setup += int(m15["ema20"] < m15["ema50"])
-        setup += int(32 <= m15["rsi"] <= 58)
-        setup += int(m15["macd"] < m15["macd_signal"])
+        trigger = (m5["close"] < m5["open"] and m5["close"] < prev5["low"] and m5["rsi"] <= 50 and m5["macd"] < m5["macd_signal"] and m5["minus_di"] > m5["plus_di"])
+        momentum_ok = h1["rsi"] <= 55 and h1["macd"] < h1["macd_signal"]
+        direction_strength = m5["minus_di"] > m5["plus_di"]
 
-        trigger = (
-            m5["close"] < m5["open"]
-            and m5["close"] < m5["ema20"]
-            and m5["close"] < prev5["low"]
-            and m5["rsi"] <= 50
-            and m5["macd"] < m5["macd_signal"]
-            and m5["minus_di"] > m5["plus_di"]
-        )
+    strength_ok = float(m5["adx"]) >= 15
+    volume_ok = float(m5["volume_ratio"]) >= 0.8
+    bb_ok = m5["close"] > m5["bb_mid"] if bullish else m5["close"] < m5["bb_mid"]
+    score = 35 + (15 if momentum_ok else 0) + (15 if trigger else 0) + (10 if strength_ok else 0) + (10 if volume_ok else 0) + (10 if bb_ok else 0) + (5 if direction_strength else 0)
+    score = int(min(100, score))
 
-    strength_ok = m5["adx"] >= 15
-    m15_ok = m15_bias == direction
-
-    bb_ok = (
-        m5["close"] > m5["bb_mid"]
-        if bullish else m5["close"] < m5["bb_mid"]
-    )
-
-    volume_ok = True
-
-    if market_type == "CRYPTO":
-        volume_ok = (
-            pd.notna(m5["volume_ratio"])
-            and float(m5["volume_ratio"]) >= 0.8
-        )
-
-    score = 25
-    score += setup / 4 * 25
-    score += min(15, max(0, (float(m5["adx"]) - 10) / 2))
-    score += 15 if bb_ok else 0
-    score += 10 if volume_ok else 0
-    score += 10 if m15_ok else 0
-    score = int(round(min(100, score)))
-
-    analysis = {
-        "status": "WAIT",
-        "reason": "Entry confirmation incomplete",
-        "bias": direction,
-        "score": score,
-        "support": support,
-        "resistance": resistance
-    }
-
-    if not m15_ok:
-        analysis["reason"] = "15M setup not aligned"
-    elif setup < 3:
-        analysis["reason"] = "15M setup is weak"
-    elif not strength_ok:
-        analysis["reason"] = "ADX trend strength is weak"
+    analysis = {"status":"WAIT", "reason":"Entry confirmation incomplete", "bias":direction, "score":score, "support":support, "resistance":resistance, "pattern":pattern}
+    if not momentum_ok:
+        analysis["reason"] = "1H momentum confirmation missing"
     elif not trigger:
-        analysis["reason"] = "5M entry trigger not confirmed"
+        analysis["reason"] = "5M candle entry confirmation missing"
+    elif not strength_ok:
+        analysis["reason"] = "5M trend strength is weak"
     elif not volume_ok:
-        analysis["reason"] = "Volume confirmation is weak"
+        analysis["reason"] = "5M volume confirmation is weak"
+    elif not bb_ok or not direction_strength:
+        analysis["reason"] = "5M directional confirmation missing"
     elif score < MIN_SIGNAL_SCORE:
         analysis["reason"] = "Technical score below threshold"
-
     if analysis["reason"] != "Entry confirmation incomplete":
         return None, analysis
 
     entry = float(m5["close"])
     atr_value = float(m5["atr"])
-
     if not np.isfinite(atr_value) or atr_value <= 0:
         analysis["reason"] = "Invalid ATR"
         return None, analysis
-
     risk = atr_value * ATR_MULTIPLIER
-
     if bullish:
         stop = entry - risk
-        targets = [
-            entry + risk * 1.5,
-            entry + risk * 2.0,
-            entry + risk * 3.0
-        ]
+        targets = [entry + risk*x for x in (1.5, 2.0, 3.0)]
     else:
         stop = entry + risk
-        targets = [
-            entry - risk * 1.5,
-            entry - risk * 2.0,
-            entry - risk * 3.0
-        ]
+        targets = [entry - risk*x for x in (1.5, 2.0, 3.0)]
 
-    signal = {
-        "direction": direction,
-        "entry": entry,
-        "stop": stop,
-        "targets": targets,
-        "score": score,
-        "atr": atr_value,
-        "candle_id": m5["timestamp"].isoformat(),
-        "created_at": now().isoformat(),
-        "status": "ACTIVE",
-        "last_update": now().isoformat(),
-        "tp1_hit": False,
-        "tp2_hit": False
-    }
-
+    signal = {"direction":direction, "pattern":pattern, "entry":entry, "stop":stop, "targets":targets, "score":score, "atr":atr_value, "rsi":float(m5["rsi"]), "adx":float(m5["adx"]), "candle_id":m5["timestamp"].isoformat(), "created_at":now().isoformat(), "status":"ACTIVE", "last_update":now().isoformat(), "tp1_hit":False, "tp2_hit":False}
     analysis["status"] = "ENTRY CONFIRMED"
-    analysis["reason"] = "All required confirmations passed"
-
+    analysis["reason"] = "4H + 1H trend, 5M pattern and entry trigger confirmed"
     return signal, analysis
 
 
@@ -733,214 +674,111 @@ def analyse_market(frames, market_type):
 
 def create_chart(df, label, market_type, analysis, signal=None, tick=None):
     view = df.tail(90).copy().reset_index(drop=True)
+    fig = plt.figure(figsize=(16, 10), facecolor="#07111f")
+    grid = fig.add_gridspec(2, 1, height_ratios=[5.8, 1.65], hspace=0.08)
+    ax = fig.add_subplot(grid[0])
+    info = fig.add_subplot(grid[1])
+    ax.set_facecolor("#07111f")
+    ax.tick_params(colors="#dbe4f0")
+    for spine in ax.spines.values():
+        spine.set_color("#334155")
+    ax.grid(True, color="#334155", alpha=0.28)
 
-    fig, (ax, rax) = plt.subplots(
-        2, 1,
-        figsize=(15, 9),
-        sharex=True,
-        gridspec_kw={"height_ratios": [4, 1]},
-        facecolor="#0b1220"
-    )
-
-    for axis in (ax, rax):
-        axis.set_facecolor("#0b1220")
-        axis.tick_params(colors="#dbe4f0")
-
-        for spine in axis.spines.values():
-            spine.set_color("#334155")
-
-        axis.grid(True, color="#334155", alpha=0.35)
-
-    x = mdates.date2num(view["timestamp"].dt.to_pydatetime())
-    width = (x[1] - x[0]) * 0.62 if len(x) > 1 else 0.003
-
+    x = mdates.date2num(np.array(view["timestamp"].dt.to_pydatetime()))
+    width = (x[1]-x[0])*0.62 if len(x)>1 else 0.003
     for i, row in view.iterrows():
         up = row["close"] >= row["open"]
-        color = "#22c55e" if up else "#ef4444"
-
-        ax.vlines(
-            x[i], row["low"], row["high"],
-            color=color, linewidth=1.0
-        )
-
+        color = "#18c784" if up else "#ef5350"
+        ax.vlines(x[i], row["low"], row["high"], color=color, linewidth=1.1, zorder=2)
         lower = min(row["open"], row["close"])
-        height = max(abs(row["close"] - row["open"]), 1e-10)
+        height = max(abs(row["close"]-row["open"]), 1e-10)
+        ax.add_patch(plt.Rectangle((x[i]-width/2, lower), width, height, facecolor=color, edgecolor=color, linewidth=.7, zorder=3))
 
-        ax.add_patch(
-            plt.Rectangle(
-                (x[i] - width / 2, lower),
-                width,
-                height,
-                facecolor=color,
-                edgecolor=color,
-                linewidth=.7
-            )
-        )
+    direction = (signal or {}).get("direction", analysis.get("bias", "WAIT"))
+    pattern = (signal or {}).get("pattern") or analysis.get("pattern") or {}
+    pattern_name = pattern.get("name", "Pattern not confirmed")
+    support = float(analysis.get("support", view["low"].tail(40).min()))
+    resistance = float(analysis.get("resistance", view["high"].tail(40).max()))
+    ax.axhline(support, color="#34d399", linestyle="--", linewidth=1.25, alpha=.9)
+    ax.text(1.005, support, f" SUPPORT  {fmt_price(support, market_type, tick)}", transform=ax.get_yaxis_transform(), color="#34d399", va="center", fontsize=9)
+    ax.axhline(resistance, color="#f59e0b", linestyle="--", linewidth=1.25, alpha=.9)
+    ax.text(1.005, resistance, f" RESISTANCE  {fmt_price(resistance, market_type, tick)}", transform=ax.get_yaxis_transform(), color="#f59e0b", va="center", fontsize=9)
 
-    ax.plot(x, view["ema20"], color="#38bdf8", linewidth=1.1, label="EMA 20")
-    ax.plot(x, view["ema50"], color="#f59e0b", linewidth=1.1, label="EMA 50")
-    ax.plot(x, view["ema200"], color="#a78bfa", linewidth=1.2, label="EMA 200")
+    points = pattern.get("points", [])
+    if points:
+        px = [x[int(i)] for i, _ in points if 0 <= int(i) < len(x)]
+        py = [float(v) for i, v in points if 0 <= int(i) < len(x)]
+        if len(px) >= 3:
+            ax.plot(px, py, color="#facc15", linewidth=2.6, marker="o", markersize=7, markerfacecolor="#facc15", markeredgecolor="#111827", zorder=5)
+            if len(px) == 3 and "Bottom" in pattern_name:
+                point_labels = ["BOTTOM 1", "NECKLINE", "BOTTOM 2"]
+            elif len(px) == 3 and "Top" in pattern_name:
+                point_labels = ["TOP 1", "NECKLINE", "TOP 2"]
+            elif len(px) == 5 and direction == "SELL":
+                point_labels = ["LEFT SHOULDER", "NECKLINE", "HEAD", "NECKLINE", "RIGHT SHOULDER"]
+            elif len(px) == 5:
+                point_labels = ["LEFT SHOULDER", "NECKLINE", "HEAD", "NECKLINE", "RIGHT SHOULDER"]
+            else:
+                point_labels = ["PATTERN"] * len(px)
+            for j, (xx, yy) in enumerate(zip(px, py)):
+                offset = 13 if direction == "SELL" else -20
+                ax.annotate(point_labels[j], (xx, yy), xytext=(0, offset), textcoords="offset points", color="#fde68a", fontsize=8, fontweight="bold", ha="center")
+        neckline = pattern.get("neckline")
+        if neckline is not None:
+            ax.axhline(float(neckline), color="#e879f9", linestyle="-.", linewidth=1.6)
+            ax.text(0.01, float(neckline), f"NECKLINE / BREAKOUT  {fmt_price(neckline, market_type, tick)}", transform=ax.get_yaxis_transform(), color="#e879f9", fontsize=9, va="bottom")
 
-    support = float(
-        analysis.get("support", view["low"].tail(30).min())
-    )
-
-    resistance = float(
-        analysis.get("resistance", view["high"].tail(30).max())
-    )
-
-    ax.axhline(
-        support, color="#22c55e", linestyle=":",
-        linewidth=1.2, label="SUPPORT"
-    )
-
-    ax.axhline(
-        resistance, color="#fb7185", linestyle=":",
-        linewidth=1.2, label="RESISTANCE"
-    )
-
-    n = min(45, len(view))
-    recent = view.tail(n)
-    xx = np.arange(n)
-
-    coeff = np.polyfit(xx, recent["close"].to_numpy(), 1)
-    mid = np.polyval(coeff, xx)
-
-    residual = recent["close"].to_numpy() - mid
-    band = float(np.nanstd(residual) * 1.5)
-
-    ax.plot(
-        x[-n:], mid + band,
-        color="#64748b", linestyle="--",
-        linewidth=.8, alpha=.8
-    )
-
-    ax.plot(
-        x[-n:], mid - band,
-        color="#64748b", linestyle="--",
-        linewidth=.8, alpha=.8,
-        label="TREND CHANNEL"
-    )
+    # A price-only trend guide; no indicator panels are displayed.
+    recent_n = min(35, len(view))
+    recent = view.tail(recent_n)
+    slope, intercept = np.polyfit(np.arange(recent_n), recent["close"].to_numpy(), 1)
+    trend_y = slope*np.arange(recent_n) + intercept
+    trend_color = "#fb7185" if direction == "SELL" else "#2dd4bf"
+    ax.plot(x[-recent_n:], trend_y, color=trend_color, linestyle=":", linewidth=1.8, alpha=.95)
 
     if signal:
-        levels = [
-            ("ENTRY", signal["entry"], "#38bdf8"),
-            ("STOP LOSS", signal["stop"], "#ef4444"),
-            ("TP1", signal["targets"][0], "#22c55e"),
-            ("TP2", signal["targets"][1], "#16a34a"),
-            ("TP3", signal["targets"][2], "#15803d")
-        ]
+        levels = [("ENTRY / START", signal["entry"], "#38bdf8", "-"), ("STOP LOSS", signal["stop"], "#ef4444", "--"), ("TP1", signal["targets"][0], "#22c55e", "-"), ("TP2", signal["targets"][1], "#16a34a", "-"), ("TP3", signal["targets"][2], "#15803d", "-")]
+        for name, value, color, style in levels:
+            ax.axhline(value, color=color, linestyle=style, linewidth=1.9, zorder=4)
+            ax.text(1.005, value, f" {name}  {fmt_price(value, market_type, tick)}", transform=ax.get_yaxis_transform(), color=color, fontsize=9, fontweight="bold", va="center", clip_on=False, bbox=dict(facecolor="#07111f", edgecolor=color, alpha=.96, pad=3))
+        last_x = x[-1]
+        ax.annotate("EXPECTED PRICE PATH", xy=(last_x, float(signal["targets"][0])), xytext=(last_x, float(signal["entry"])), color="#cbd5e1", fontsize=9, fontweight="bold", arrowprops=dict(arrowstyle="->", color=trend_color, lw=2.2), ha="left")
 
-        for name, value, color in levels:
-            ax.axhline(
-                value, color=color,
-                linestyle="-.", linewidth=1.15
-            )
-
-            ax.text(
-                1.005, value,
-                f" {name}  {fmt_price(value, market_type, tick)}",
-                transform=ax.get_yaxis_transform(),
-                color=color,
-                fontsize=8,
-                va="center",
-                clip_on=False,
-                bbox=dict(
-                    facecolor="#0b1220",
-                    edgecolor=color,
-                    alpha=.9,
-                    pad=2
-                )
-            )
-
-    direction = (
-        (signal or {}).get(
-            "direction",
-            analysis.get("bias", "WAIT")
-        )
-    )
-
-    arrow_color = (
-        "#22c55e" if direction == "BUY"
-        else "#ef4444" if direction == "SELL"
-        else "#f59e0b"
-    )
-
-    ax.annotate(
-        direction,
-        xy=(0.04, 0.90),
-        xycoords="axes fraction",
-        color=arrow_color,
-        fontsize=14,
-        fontweight="bold",
-        bbox=dict(
-            boxstyle="round,pad=.35",
-            fc="#111827",
-            ec=arrow_color
-        )
-    )
-
-    rax.plot(x, view["rsi"], color="#c084fc", linewidth=1.1, label="RSI 14")
-    rax.axhline(70, color="#ef4444", linestyle=":", linewidth=.8)
-    rax.axhline(50, color="#94a3b8", linestyle=":", linewidth=.8)
-    rax.axhline(30, color="#22c55e", linestyle=":", linewidth=.8)
-
-    rax.set_ylim(0, 100)
-    rax.set_ylabel("RSI", color="#dbe4f0")
-
-    title = (
-        f"{label} | {direction} | "
-        f"SCORE {analysis.get('score', 0)}/100"
-    )
-
-    ax.set_title(
-        title,
-        color="#f8fafc",
-        fontsize=14,
-        fontweight="bold",
-        pad=12
-    )
-
+    badge_color = "#16a34a" if direction == "BUY" else "#dc2626" if direction == "SELL" else "#d97706"
+    ax.set_title(f"{label.replace('/', '')}   |   {direction} SIGNAL   |   {pattern_name.upper()}", color="#f8fafc", fontsize=16, fontweight="bold", pad=15, loc="left")
+    ax.text(0.995, 1.035, direction, transform=ax.transAxes, ha="right", va="bottom", color="white", fontsize=12, fontweight="bold", bbox=dict(boxstyle="round,pad=.45", facecolor=badge_color, edgecolor=badge_color))
     ax.xaxis_date()
-    ax.xaxis.set_major_formatter(
-        mdates.DateFormatter("%m-%d %H:%M", tz=timezone.utc)
-    )
+    ax.xaxis.set_major_formatter(mdates.DateFormatter("%m-%d %H:%M", tz=TZ))
+    ax.tick_params(axis="x", rotation=18)
+    ax.set_ylabel("Market Price", color="#dbe4f0")
+    ax.margins(x=0.08)
 
-    ax.tick_params(axis="x", rotation=20)
+    # Compact bottom panels mirror the reference poster layout without indicators.
+    info.set_facecolor("#07111f")
+    info.set_axis_off()
+    if signal:
+        entry_txt = fmt_price(signal["entry"], market_type, tick)
+        stop_txt = fmt_price(signal["stop"], market_type, tick)
+        tp_txt = " / ".join(fmt_price(v, market_type, tick) for v in signal["targets"])
+        plan_txt = f"ENTRY  {entry_txt}\nSTOP LOSS  {stop_txt}\nTAKE PROFIT  {tp_txt}"
+    else:
+        plan_txt = "Waiting for confirmed entry"
+    pattern_txt = f"{pattern_name}\n{direction} price pattern\nNeckline / breakout confirmed"
+    market_txt = f"4H  {direction} TREND\n1H  {direction} SETUP\n5M  ENTRY CONFIRMATION"
+    cards = [
+        (0.015, 0.31, 0.30, 0.58, "CONFIRMED PATTERN", pattern_txt, "#facc15"),
+        (0.345, 0.31, 0.43, 0.58, "TRADE LEVELS", plan_txt, "#38bdf8"),
+        (0.805, 0.31, 0.18, 0.58, "MARKET DIRECTION", market_txt, "#34d399")
+    ]
+    for x0, y0, w, h, heading, body, color in cards:
+        info.text(x0, y0+h, heading, transform=info.transAxes, color=color, fontsize=9, fontweight="bold", va="top", bbox=dict(boxstyle="round,pad=.5", facecolor="#101d2d", edgecolor=color, linewidth=1.2))
+        info.text(x0, y0+h-0.18, body, transform=info.transAxes, color="#f1f5f9", fontsize=9, va="top", linespacing=1.55)
 
-    ax.legend(
-        loc="upper left",
-        fontsize=7,
-        ncol=3,
-        facecolor="#111827",
-        labelcolor="#e2e8f0"
-    )
-
-    fig.subplots_adjust(
-        left=.07, right=.79,
-        top=.91, bottom=.12,
-        hspace=.08
-    )
-
-    fig.text(
-        .80, .02,
-        "UTC chart time | Technical analysis only",
-        color="#94a3b8",
-        fontsize=8
-    )
-
+    fig.subplots_adjust(left=.07, right=.79, top=.88, bottom=.07)
     buffer = io.BytesIO()
-
-    fig.savefig(
-        buffer,
-        format="png",
-        dpi=150,
-        facecolor=fig.get_facecolor()
-    )
-
+    fig.savefig(buffer, format="png", dpi=160, facecolor=fig.get_facecolor(), bbox_inches="tight")
     plt.close(fig)
     buffer.seek(0)
-
     return buffer.getvalue()
 
 
@@ -953,40 +791,33 @@ def price_text(value, market_type, tick=None):
 def entry_message(label, market_type, signal, tick=None):
     start = datetime.now(TZ)
     minutes = expected_tp1_minutes(signal)
-    expected = start + timedelta(minutes=minutes)
-
-    direction_emoji = (
-        "🟢 BUY" if signal["direction"] == "BUY"
-        else "🔴 SELL"
-    )
-
-    explanation = sinhala_reason(
-        signal["direction"], signal["score"]
-    )
-
+    # Display a simple rounded duration in 30-minute increments, capped at 3 hours.
+    rounded_minutes = max(30, min(180, int(round(minutes / 30.0) * 30)))
+    expected = start + timedelta(minutes=rounded_minutes)
+    if rounded_minutes == 30:
+        duration_text = "පැය බාගය"
+    else:
+        duration_text = f"පැය {rounded_minutes // 60}" if rounded_minutes % 60 == 0 else "පැය 1යි විනාඩි 30යි"
+    direction_text = "🟢 BUY" if signal["direction"] == "BUY" else "🔴 SELL"
+    pattern_name = signal.get("pattern", {}).get("name", "Confirmed Price Pattern")
     return (
-        f"🚨 SUPREME {market_type} SIGNAL 🚨\n"
-        f"━━━━━━━━━━━━━━━━━━\n"
-        f"📌 MARKET: {label}\n"
-        f"🧭 DIRECTION: {direction_emoji}\n"
-        f"⭐ STRENGTH SCORE: {signal['score']}/100\n"
-        f"━━━━━━━━━━━━━━━━━━\n"
-        f"💰 ENTRY: {price_text(signal['entry'], market_type, tick)}\n"
-        f"🛑 STOP LOSS: {price_text(signal['stop'], market_type, tick)}\n"
-        f"🎯 TAKE PROFIT 1: {price_text(signal['targets'][0], market_type, tick)}\n"
-        f"🎯 TAKE PROFIT 2: {price_text(signal['targets'][1], market_type, tick)}\n"
-        f"🎯 TAKE PROFIT 3: {price_text(signal['targets'][2], market_type, tick)}\n"
-        f"━━━━━━━━━━━━━━━━━━\n"
-        f"🕒 START TIME (Sri Lanka): {start.strftime('%Y-%m-%d %I:%M %p')}\n"
-        f"⏳ TP1 ESTIMATE: about {minutes} minutes\n"
-        f"🕘 ESTIMATED TIME: around {expected.strftime('%Y-%m-%d %I:%M %p')} SLT\n"
-        f"━━━━━━━━━━━━━━━━━━\n"
-        f"📊 CONFIRMATION: 4H + 1H + 15M + 5M\n"
-        f"📈 RSI: {signal['rsi']:.1f} | ADX: {signal['adx']:.1f}\n"
-        f"📝 විශ්ලේෂණය: {explanation}\n"
-        f"━━━━━━━━━━━━━━━━━━\n"
-        "⚠️ කාලය සහ ලාභය සහතික නොවේ. Score එක win probability එකක් නොවේ.\n"
-        "Signal only — no automatic trading."
+        f"📌 <b>{label.replace('/', '')}</b>\n"
+        f"{direction_text} SIGNAL\n"
+        "━━━━━━━━━━━━━━━━━━\n"
+        f"💰 <b>ENTRY PRICE:</b> {price_text(signal['entry'], market_type, tick)}\n"
+        f"🛑 <b>STOP LOSS:</b> {price_text(signal['stop'], market_type, tick)}\n"
+        f"🎯 <b>TAKE PROFIT</b>\n"
+        f"🥇 TP1: {price_text(signal['targets'][0], market_type, tick)}\n"
+        f"🥈 TP2: {price_text(signal['targets'][1], market_type, tick)}\n"
+        f"🥉 TP3: {price_text(signal['targets'][2], market_type, tick)}\n"
+        "━━━━━━━━━━━━━━━━━━\n"
+        f"📐 <b>PATTERN:</b> {pattern_name}\n"
+        f"⏱ <b>TRADE DURATION:</b> {duration_text}\n"
+        f"🟢 <b>START TIME:</b> {start.strftime('%I:%M %p')}\n"
+        f"🏁 <b>EXPECTED TARGET TIME:</b> {expected.strftime('%I:%M %p')}\n"
+        "━━━━━━━━━━━━━━━━━━\n"
+        "✅ <b>SIGNAL CONFIRMED</b>\n"
+        "<i>Target time is an estimate, not a guarantee. Signal only; no automatic trading.</i>"
     )
 
 
@@ -1249,18 +1080,13 @@ def process_market(
         tick
     )
 
-    delivered = send_photo(chart, caption)
+    # Telegram delivery order: first the compact trade message, then its chart image.
+    message_sent = send_text(caption)
+    image_sent = send_photo(chart, "") if message_sent else False
+    delivered = message_sent
 
-    if not delivered:
-        log.warning(
-            "%s: chart photo delivery failed; trying text-only signal",
-            label
-        )
-
-        delivered = send_text(
-            caption +
-            "\n\n📷 Chart image could not be attached; signal details are above."
-        )
+    if message_sent and not image_sent:
+        log.error("%s: signal text sent but chart image delivery failed", label)
 
     if delivered:
         signal["market_key"] = key
@@ -1306,20 +1132,12 @@ def get_crypto_price(market, provider):
     return float(data["result"]["list"][0]["lastPrice"])
 
 
-def get_gold_live_price(frames):
-    return float(frames["5m"].iloc[-1]["close"])
-
-
 # ========================= MAIN =========================
 
 def main():
-    log.info("Starting SUPREME BOT v%s", BOT_VERSION)
-
+    log.info("Starting SUPREME CRYPTO BOT v%s", BOT_VERSION)
     if not TOKEN or not CHAT_ID:
-        raise RuntimeError(
-            "Missing TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID"
-        )
-
+        raise RuntimeError("Missing TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID")
     state = load_state()
     state.setdefault("active_signals", {})
 
@@ -1327,60 +1145,17 @@ def main():
         for market in MARKETS:
             try:
                 frames, source = get_crypto_frames(market)
-
-                provider = source
-                live_price = get_crypto_price(market, provider)
-                tick = price_tick(market, provider)
-
+                live_price = get_crypto_price(market, source)
+                tick = price_tick(market, source)
                 if not tick:
-                    raise RuntimeError(
-                        f"Cannot verify tick size for {market['label']}"
-                    )
-
-                process_market(
-                    market["label"],
-                    "CRYPTO",
-                    frames,
-                    source,
-                    state,
-                    live_price,
-                    provider,
-                    market,
-                    tick
-                )
-
+                    raise RuntimeError(f"Cannot verify tick size for {market['label']}")
+                process_market(market["label"], "CRYPTO", frames, source, state, live_price, source, market, tick)
             except Exception:
-                log.exception(
-                    "Crypto scan failed: %s",
-                    market["label"]
-                )
-
+                log.exception("Crypto scan failed: %s", market["label"])
             time.sleep(1)
 
-    if ENABLE_GOLD:
-        try:
-            frames, source = get_gold_frames()
-            gold_price = get_gold_live_price(frames)
-
-            process_market(
-                "XAU/USD GOLD",
-                "GOLD",
-                frames,
-                source,
-                state,
-                gold_price,
-                tick="0.01"
-            )
-
-        except Exception:
-            log.exception("Gold scan failed")
-
     save_state(state)
-
-    log.info(
-        "Scan completed at %s SLT",
-        sl_time()
-    )
+    log.info("Crypto scan completed at %s", sl_time())
 
 
 if __name__ == "__main__":
