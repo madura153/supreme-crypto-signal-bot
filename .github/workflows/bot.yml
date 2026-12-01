@@ -1,9 +1,10 @@
-
 name: Supreme Crypto Signal Bot
 
 on:
   workflow_dispatch:
   schedule:
+    # Run the market analysis every 5 minutes. Telegram NO NEW SIGNAL
+    # updates are rate-limited to once every 3 hours inside bot.py.
     - cron: "*/5 * * * *"
 
 permissions:
@@ -40,10 +41,10 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
-          test -n "$TELEGRAM_BOT_TOKEN" || (echo "ERROR: TELEGRAM_BOT_TOKEN is missing" && exit 1)
-          test -n "$TELEGRAM_CHAT_ID" || (echo "ERROR: TELEGRAM_CHAT_ID is missing" && exit 1)
+          test -n "$TELEGRAM_BOT_TOKEN" || (echo "Missing TELEGRAM_BOT_TOKEN" && exit 1)
+          test -n "$TELEGRAM_CHAT_ID" || (echo "Missing TELEGRAM_CHAT_ID" && exit 1)
 
-      - name: Run crypto signal bot
+      - name: Run Supreme Crypto Signal Bot v7.3
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
@@ -52,7 +53,7 @@ jobs:
           PYTHONUNBUFFERED: "1"
         run: python bot.py
 
-      - name: Save signal monitoring state
+      - name: Save signal and three-hour status state
         if: always()
         run: |
           if [ -f bot_state.json ]; then
