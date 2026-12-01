@@ -51,5 +51,6 @@
     "tp2_hit": false,
     "last_status": "ENTRY CONFIRMED"
   },
-  "active_signals": {}
+  "active_signals": {},
+  "last_no_signal_update": "2026-12-01T12:20:44.441986+00:00"
 }
