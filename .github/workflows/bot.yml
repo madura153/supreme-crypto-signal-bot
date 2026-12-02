@@ -3,8 +3,8 @@ name: Supreme Crypto Signal Bot
 on:
   workflow_dispatch:
   schedule:
-    # Run the market analysis every 5 minutes. Telegram NO NEW SIGNAL
-    # updates are rate-limited to once every 3 hours inside bot.py.
+    # Scan every 5 minutes.
+    # NO NEW SIGNAL messages are limited to every 3 hours in bot.py.
     - cron: "*/5 * * * *"
 
 permissions:
@@ -44,7 +44,7 @@ jobs:
           test -n "$TELEGRAM_BOT_TOKEN" || (echo "Missing TELEGRAM_BOT_TOKEN" && exit 1)
           test -n "$TELEGRAM_CHAT_ID" || (echo "Missing TELEGRAM_CHAT_ID" && exit 1)
 
-      - name: Run Supreme Crypto Signal Bot v7.3
+      - name: Run Supreme Crypto Signal Bot v7.4
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
