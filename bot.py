@@ -1,6 +1,6 @@
 """
 SUPREME CRYPTO SIGNAL BOT
-Version 7.3
+Version 7.4
 Signal-only bot. Does NOT place trades.
 """
 
@@ -23,7 +23,7 @@ import matplotlib.dates as mdates
 
 # ========================= SETTINGS =========================
 
-BOT_VERSION = "7.3"
+BOT_VERSION = "7.4"
 
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
 CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "").strip()
@@ -780,12 +780,8 @@ def analyse_market(frames, market_type):
     bullish = direction == "BUY"
     pattern = detect_confirmed_pattern(frames["5m"], direction)
 
-    if not pattern:
-        return None, {
-            "status": "WAIT",
-            "reason": "No confirmed 5M price pattern / breakout",
-            **common
-        }
+    # Classical 5M chart pattern is optional. The trend, momentum,
+    # closed-candle trigger and score rules below remain the confirmation.
 
     if bullish:
         trigger = (
@@ -1235,11 +1231,18 @@ def create_chart(df, label, market_type, analysis, signal=None, tick=None):
     else:
         plan_txt = "Waiting for confirmed entry"
 
-    pattern_txt = (
-        f"{pattern_name}\n"
-        f"{direction} price pattern\n"
-        "Neckline / breakout confirmed"
-    )
+    if pattern.get("name"):
+        pattern_txt = (
+            f"{pattern_name}\n"
+            f"{direction} price pattern\n"
+            "Pattern detected (extra confirmation)"
+        )
+    else:
+        pattern_txt = (
+            "Classical pattern not required\n"
+            "Trend + momentum + candle trigger\n"
+            "Confirmation-based entry"
+        )
 
     m15_direction = analysis.get("m15_bias", direction)
 
@@ -1253,7 +1256,7 @@ def create_chart(df, label, market_type, analysis, signal=None, tick=None):
     cards = [
         (
             0.015, 0.31, 0.30, 0.58,
-            "CONFIRMED PATTERN",
+            "PRICE STRUCTURE / CONFIRMATION",
             pattern_txt,
             "#facc15"
         ),
@@ -1349,9 +1352,10 @@ def entry_message(label, market_type, signal, tick=None):
         else "🔴 SELL"
     )
 
-    pattern_name = signal.get(
-        "pattern", {}
-    ).get("name", "Confirmed Price Pattern")
+    pattern_data = signal.get("pattern") or {}
+    pattern_name = pattern_data.get(
+        "name", "No classical pattern (optional)"
+    )
 
     return (
         f"📌 <b>{label.replace('/', '')}</b>\n"
