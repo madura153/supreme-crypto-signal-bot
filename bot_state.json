@@ -51,6 +51,145 @@
     "tp2_hit": false,
     "last_status": "ENTRY CONFIRMED"
   },
-  "active_signals": {},
-  "last_no_signal_update": "2026-12-03T02:55:42.546266+00:00"
+  "active_signals": {
+    "BTC_USDT": {
+      "direction": "SELL",
+      "pattern": {
+        "name": "Double Top",
+        "bias": "SELL",
+        "points": [
+          [
+            9,
+            59414.4
+          ],
+          [
+            22,
+            58750.0
+          ],
+          [
+            78,
+            59426.4
+          ]
+        ],
+        "neckline": 58750.0,
+        "breakout_index": 89
+      },
+      "entry": 58585.4,
+      "stop": 58770.3,
+      "targets": [
+        58308.1,
+        58215.7,
+        58030.8
+      ],
+      "score": 100,
+      "atr": 123.22841441829556,
+      "rsi": 24.50099303569445,
+      "adx": 32.38120874444307,
+      "candle_id": "2026-12-03T04:55:00+00:00",
+      "created_at": "2026-12-03T05:03:16.355467+00:00",
+      "status": "ACTIVE",
+      "last_update": "2026-12-03T05:03:16.355473+00:00",
+      "tp1_hit": false,
+      "tp2_hit": false,
+      "h4_bias": "SELL",
+      "h1_bias": "SELL",
+      "m15_bias": "SELL",
+      "last_status": "ENTRY CONFIRMED",
+      "market_key": "BTC_USDT"
+    },
+    "ETH_USDT": {
+      "direction": "SELL",
+      "pattern": {
+        "name": "Double Top",
+        "bias": "SELL",
+        "points": [
+          [
+            42,
+            1662.97
+          ],
+          [
+            45,
+            1654.54
+          ],
+          [
+            78,
+            1665.8
+          ]
+        ],
+        "neckline": 1654.54,
+        "breakout_index": 89
+      },
+      "entry": 1643.23,
+      "stop": 1648.79,
+      "targets": [
+        1634.89,
+        1632.11,
+        1626.55
+      ],
+      "score": 100,
+      "atr": 3.7060496556461606,
+      "rsi": 28.33118045559796,
+      "adx": 26.054404482588104,
+      "candle_id": "2026-12-03T04:55:00+00:00",
+      "created_at": "2026-12-03T05:03:21.201717+00:00",
+      "status": "ACTIVE",
+      "last_update": "2026-12-03T05:03:21.201724+00:00",
+      "tp1_hit": false,
+      "tp2_hit": false,
+      "h4_bias": "SELL",
+      "h1_bias": "SELL",
+      "m15_bias": "SELL",
+      "last_status": "ENTRY CONFIRMED",
+      "market_key": "ETH_USDT"
+    },
+    "XRP_USDT": {
+      "direction": "SELL",
+      "pattern": {
+        "name": "Double Top",
+        "bias": "SELL",
+        "points": [
+          [
+            9,
+            0.9357
+          ],
+          [
+            22,
+            0.9234
+          ],
+          [
+            78,
+            0.9319
+          ]
+        ],
+        "neckline": 0.9234,
+        "breakout_index": 89
+      },
+      "entry": 0.9204,
+      "stop": 0.9235,
+      "targets": [
+        0.9158,
+        0.9143,
+        0.9112
+      ],
+      "score": 95,
+      "atr": 0.0020275825529389876,
+      "rsi": 32.82947700759806,
+      "adx": 21.321131445067387,
+      "candle_id": "2026-12-03T04:55:00+00:00",
+      "created_at": "2026-12-03T05:03:25.705789+00:00",
+      "status": "ACTIVE",
+      "last_update": "2026-12-03T05:03:25.705796+00:00",
+      "tp1_hit": false,
+      "tp2_hit": false,
+      "h4_bias": "SELL",
+      "h1_bias": "SELL",
+      "m15_bias": "SELL",
+      "last_status": "ENTRY CONFIRMED",
+      "market_key": "XRP_USDT"
+    }
+  },
+  "last_no_signal_update": "2026-12-03T02:55:42.546266+00:00",
+  "BTC_USDT_last_signal": "2026-12-03T04:55:00+00:00",
+  "ETH_USDT_last_signal": "2026-12-03T04:55:00+00:00",
+  "XRP_USDT_last_signal": "2026-12-03T04:55:00+00:00"
 }
