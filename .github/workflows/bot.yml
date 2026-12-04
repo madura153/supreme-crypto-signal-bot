@@ -3,8 +3,6 @@ name: Supreme Crypto Signal Bot
 on:
   workflow_dispatch:
   schedule:
-    # Scan every 5 minutes.
-    # NO NEW SIGNAL messages are limited to every 3 hours in bot.py.
     - cron: "*/5 * * * *"
 
 permissions:
@@ -36,13 +34,52 @@ jobs:
           python -m pip install --upgrade pip
           pip install requests pandas numpy matplotlib
 
-      - name: Check required Telegram secrets
+      - name: Verify Telegram bot and chat
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
-          test -n "$TELEGRAM_BOT_TOKEN" || (echo "Missing TELEGRAM_BOT_TOKEN" && exit 1)
-          test -n "$TELEGRAM_CHAT_ID" || (echo "Missing TELEGRAM_CHAT_ID" && exit 1)
+          python - <<'PY'
+          import os
+          import requests
+          import sys
+
+          token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+          chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+
+          if not token:
+              print("ERROR: TELEGRAM_BOT_TOKEN is missing.")
+              sys.exit(1)
+
+          if not chat_id:
+              print("ERROR: TELEGRAM_CHAT_ID is missing.")
+              sys.exit(1)
+
+          base = f"https://api.telegram.org/bot{token}"
+
+          try:
+              me = requests.get(f"{base}/getMe", timeout=20).json()
+              if not me.get("ok"):
+                  print("ERROR: Telegram bot token is invalid.")
+                  sys.exit(1)
+
+              chat = requests.get(
+                  f"{base}/getChat",
+                  params={"chat_id": chat_id},
+                  timeout=20
+              ).json()
+
+              if not chat.get("ok"):
+                  print("ERROR: Telegram chat ID is invalid or bot cannot access the chat.")
+                  print(chat.get("description", "Telegram getChat failed."))
+                  sys.exit(1)
+
+              print("Telegram bot and chat verification passed.")
+
+          except Exception as exc:
+              print(f"ERROR: Telegram verification failed: {exc}")
+              sys.exit(1)
+          PY
 
       - name: Run Supreme Crypto Signal Bot v7.4
         env:
@@ -53,13 +90,14 @@ jobs:
           PYTHONUNBUFFERED: "1"
         run: python bot.py
 
-      - name: Save signal and three-hour status state
+      - name: Save signal and status state
         if: always()
         run: |
           if [ -f bot_state.json ]; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add bot_state.json
+
             if ! git diff --cached --quiet; then
               git commit -m "Update crypto signal state [skip ci]"
               git pull --rebase origin "${GITHUB_REF_NAME}"
