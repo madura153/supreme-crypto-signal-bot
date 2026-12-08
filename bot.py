@@ -1,5 +1,5 @@
 """
-SUPREME CRYPTO SIGNAL BOT v7.5
+SUPREME CRYPTO SIGNAL BOT v7.6
 Signal-only bot. Does NOT place trades.
 Markets: BTC/USDT, ETH/USDT, XRP/USDT
 """
@@ -24,14 +24,14 @@ import matplotlib.dates as mdates
 
 # ================= SETTINGS =================
 
-VERSION = "7.5"
+VERSION = "7.6"
 
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
 CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "").strip()
 
-MIN_SCORE = int(os.getenv("MIN_SIGNAL_SCORE", "78"))
+MIN_SCORE = int(os.getenv("MIN_SIGNAL_SCORE", "68"))
 MIN_CANDLES = 220
-MAX_ENTRY_DRIFT = 0.0035
+MAX_ENTRY_DRIFT = 0.0045
 ATR_MULTIPLIER = 1.5
 
 TIMEFRAMES = ["4h", "1h", "15m", "5m"]
@@ -505,6 +505,12 @@ def get_trend(row):
 
 
 def analyse(frames):
+    """Find a tradable setup using 4H context, 1H direction, 15M setup and 5M trigger.
+
+    The 4H trend is context, not a mandatory alignment gate. This avoids
+    discarding every 1H/15M opportunity during normal higher-timeframe
+    pullbacks, while still rewarding aligned trends in the score.
+    """
     h4 = frames["4h"].iloc[-1]
     h1 = frames["1h"].iloc[-1]
     m15 = frames["15m"].iloc[-1]
@@ -515,94 +521,119 @@ def analyse(frames):
     h1_trend = get_trend(h1)
     m15_trend = get_trend(m15)
 
-    if h4_trend == "NEUTRAL" or h4_trend != h1_trend:
-        return None, "4H and 1H trend not aligned"
+    # 1H is the primary directional timeframe. If neutral, use 15M only
+    # when it has a clear trend. Do not force the 4H to match.
+    if h1_trend != "NEUTRAL":
+        direction = h1_trend
+    elif m15_trend != "NEUTRAL":
+        direction = m15_trend
+    else:
+        return None, "1H and 15M direction are unclear"
 
-    direction = h4_trend
     bullish = direction == "BUY"
 
-    if m15_trend != direction:
-        return None, "15M trend not aligned"
+    # Avoid taking a setup directly against a clear 15M trend. A neutral
+    # 15M trend is allowed if its momentum/structure supports the trade.
+    if m15_trend not in ("NEUTRAL", direction):
+        return None, "15M trend is opposing the setup"
 
     if bullish:
-        trigger = (
-            m5["close"] > m5["open"]
-            and m5["close"] > previous["high"]
-            and m5["rsi"] >= 50
+        h1_momentum = (
+            h1["rsi"] >= 48
+            and h1["macd"] >= h1["macd_signal"]
+        )
+        m15_momentum = (
+            m15["rsi"] >= 48
+            and m15["macd"] >= m15["macd_signal"]
+            and m15["plus_di"] >= m15["minus_di"]
+        )
+        m5_momentum = (
+            m5["rsi"] >= 50
             and m5["macd"] > m5["macd_signal"]
         )
-
-        h1_momentum = (
-            h1["rsi"] >= 45
-            and h1["macd"] > h1["macd_signal"]
+        candle_direction = m5["close"] > m5["open"]
+        breakout = m5["close"] > previous["high"]
+        reclaim = m5["close"] > m5["ema20"] and previous["close"] <= previous["ema20"]
+        rejection = (
+            m5["low"] < previous["low"]
+            and m5["close"] > previous["low"]
+            and m5["close"] > m5["open"]
         )
-
-        m15_momentum = (
-            m15["rsi"] >= 50
-            and m15["macd"] > m15["macd_signal"]
-            and m15["plus_di"] > m15["minus_di"]
-        )
-
         di_ok = m5["plus_di"] > m5["minus_di"]
-        bb_ok = m5["close"] > m5["bb_mid"]
-
+        bb_ok = m5["close"] >= m5["bb_mid"]
     else:
-        trigger = (
-            m5["close"] < m5["open"]
-            and m5["close"] < previous["low"]
-            and m5["rsi"] <= 50
+        h1_momentum = (
+            h1["rsi"] <= 52
+            and h1["macd"] <= h1["macd_signal"]
+        )
+        m15_momentum = (
+            m15["rsi"] <= 52
+            and m15["macd"] <= m15["macd_signal"]
+            and m15["minus_di"] >= m15["plus_di"]
+        )
+        m5_momentum = (
+            m5["rsi"] <= 50
             and m5["macd"] < m5["macd_signal"]
         )
-
-        h1_momentum = (
-            h1["rsi"] <= 55
-            and h1["macd"] < h1["macd_signal"]
+        candle_direction = m5["close"] < m5["open"]
+        breakout = m5["close"] < previous["low"]
+        reclaim = m5["close"] < m5["ema20"] and previous["close"] >= previous["ema20"]
+        rejection = (
+            m5["high"] > previous["high"]
+            and m5["close"] < previous["high"]
+            and m5["close"] < m5["open"]
         )
-
-        m15_momentum = (
-            m15["rsi"] <= 50
-            and m15["macd"] < m15["macd_signal"]
-            and m15["minus_di"] > m15["plus_di"]
-        )
-
         di_ok = m5["minus_di"] > m5["plus_di"]
-        bb_ok = m5["close"] < m5["bb_mid"]
+        bb_ok = m5["close"] <= m5["bb_mid"]
 
-    adx_ok = float(m5["adx"]) >= 15
-    volume_ok = float(m5["volume_ratio"]) >= 0.8
+    # Trigger can be a breakout, EMA reclaim, or a rejection/pullback candle.
+    # Closed candles only; no need for every signal to break the previous
+    # candle's extreme, which was a major source of missed setups.
+    trigger = candle_direction and (breakout or reclaim or rejection) and m5_momentum
 
-    score = (
-        30
-        + (10 if h1_momentum else 0)
-        + (15 if m15_momentum else 0)
-        + (20 if trigger else 0)
-        + (10 if adx_ok else 0)
-        + (5 if volume_ok else 0)
-        + (5 if bb_ok else 0)
-        + (5 if di_ok else 0)
-    )
+    adx_value = float(m5["adx"])
+    adx_ok = adx_value >= 15
+    volume_value = float(m5["volume_ratio"])
+    volume_ok = volume_value >= 0.75
 
+    # Weighted score, max 100. 4H opposition reduces confidence but does
+    # not automatically cancel a valid 1H/15M/5M setup.
+    score = 25
+    score += 12 if h1_trend == direction else 6
+    score += 12 if h1_momentum else 0
+    score += 15 if m15_trend == direction else (7 if m15_trend == "NEUTRAL" else 0)
+    score += 10 if m15_momentum else 0
+    score += 18 if trigger else 0
+    score += 5 if adx_ok else 0
+    score += 4 if volume_ok else 0
+    score += 4 if bb_ok else 0
+    score += 4 if di_ok else 0
+    score += 8 if h4_trend == direction else (4 if h4_trend == "NEUTRAL" else 0)
     score = min(100, int(score))
 
-    if not h1_momentum:
-        return None, "1H momentum confirmation missing"
+    if not h1_momentum and h1_trend != direction:
+        return None, "1H direction/momentum is not supportive"
 
-    if not m15_momentum:
-        return None, "15M momentum confirmation missing"
+    if not m15_momentum and m15_trend == "NEUTRAL":
+        return None, "15M setup lacks directional momentum"
 
     if not trigger:
-        return None, "5M closed-candle entry trigger missing"
+        return None, "5M closed-candle trigger not confirmed"
 
     if score < MIN_SCORE:
         return None, f"Score below threshold ({score}/{MIN_SCORE})"
 
     entry = float(m5["close"])
     atr = float(m5["atr"])
+    atr15 = float(m15["atr"])
 
     if not np.isfinite(atr) or atr <= 0:
-        return None, "Invalid ATR"
+        return None, "Invalid 5M ATR"
 
-    risk = atr * ATR_MULTIPLIER
+    # Use the greater of 5M ATR and a modest fraction of 15M ATR to avoid
+    # stops becoming unrealistically tight during quiet 5M candles.
+    risk_atr = max(atr, atr15 * 0.30 if np.isfinite(atr15) else atr)
+    risk = risk_atr * ATR_MULTIPLIER
 
     if bullish:
         stop = entry - risk
@@ -617,9 +648,9 @@ def analyse(frames):
         "stop": stop,
         "targets": targets,
         "score": score,
-        "atr": atr,
+        "atr": risk_atr,
         "rsi": float(m5["rsi"]),
-        "adx": float(m5["adx"]),
+        "adx": adx_value,
         "candle_id": m5["timestamp"].isoformat(),
         "created_at": utc_now().isoformat(),
         "tp1_hit": False,
@@ -627,7 +658,7 @@ def analyse(frames):
         "last_status": "ENTRY CONFIRMED"
     }
 
-    return signal, "4H + 1H + 15M + 5M confirmation passed"
+    return signal, "4H context + 1H direction + 15M setup + 5M trigger passed"
 
 
 # ================= CHART =================
@@ -719,21 +750,7 @@ def create_chart(df, label, signal, tick):
 def signal_message(label, signal, tick):
     start = datetime.now(SL_TZ)
 
-    estimate_minutes = int(
-        max(30, min(180, round((signal["targets"][0] - signal["entry"])
-                              / max(signal["atr"], 1e-12) * 30 / 30) * 30))
-    )
-
-    expected = start + timedelta(minutes=estimate_minutes)
-    duration_hours = estimate_minutes // 60
-    duration_minutes = estimate_minutes % 60
-
-    if duration_hours and duration_minutes:
-        duration = f"{duration_hours}h {duration_minutes}m"
-    elif duration_hours:
-        duration = f"{duration_hours}h"
-    else:
-        duration = f"{duration_minutes}m"
+    duration = "Flexible — follow price action and SL/TP levels"
 
     side = "🟢 BUY" if signal["direction"] == "BUY" else "🔴 SELL"
 
@@ -752,12 +769,11 @@ def signal_message(label, signal, tick):
         f"📈 <b>RSI:</b> {signal['rsi']:.1f} | "
         f"<b>ADX:</b> {signal['adx']:.1f}\n"
         "🧭 <b>TIMEFRAMES:</b> 4H / 1H / 15M / 5M\n"
-        f"⏱ <b>ESTIMATED DURATION:</b> {duration}\n"
-        f"🕘 <b>START (SLT):</b> {start.strftime('%I:%M %p')}\n"
-        f"🏁 <b>EST. TARGET TIME:</b> {expected.strftime('%I:%M %p')}\n"
+        f"⏱ <b>TRADE DURATION:</b> {duration}\n"
+        f"🕘 <b>SIGNAL TIME (SLT):</b> {start.strftime('%I:%M %p')}\n"
         "━━━━━━━━━━━━━━━━━━\n"
-        "⚠️ <i>Target time is an estimate, not a guarantee. "
-        "Signal only; no automatic trading.</i>"
+        "⚠️ <i>Duration is not fixed. Manage the setup by price action and\n"
+        "SL/TP levels. Signal only; no automatic trading.</i>"
     )
 
 
