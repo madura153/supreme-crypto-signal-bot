@@ -51,27 +51,7 @@
     "tp2_hit": false,
     "last_status": "ENTRY CONFIRMED"
   },
-  "active_signals": {
-    "ETH_USDT": {
-      "direction": "SELL",
-      "entry": 1442.22,
-      "stop": 1447.83,
-      "targets": [
-        1433.81,
-        1431.01,
-        1425.4
-      ],
-      "score": 100,
-      "atr": 3.736154684264904,
-      "rsi": 42.779323844691106,
-      "adx": 16.157784597604703,
-      "candle_id": "2026-12-08T10:40:00+00:00",
-      "created_at": "2026-12-08T10:48:32.696488+00:00",
-      "tp1_hit": false,
-      "tp2_hit": false,
-      "last_status": "ENTRY CONFIRMED"
-    }
-  },
+  "active_signals": {},
   "last_no_signal_update": "2026-12-08T09:51:52.710845+00:00",
   "BTC_USDT_last_signal": "2026-12-03T07:20:00+00:00",
   "ETH_USDT_last_signal": "2026-12-08T10:40:00+00:00",
