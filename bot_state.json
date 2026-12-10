@@ -86,28 +86,9 @@
       "adx": 17.283008372456283,
       "candle_id": "2026-12-10T19:10:00+00:00",
       "created_at": "2026-12-10T19:17:40.587304+00:00",
-      "tp1_hit": false,
-      "tp2_hit": false,
-      "last_status": "ENTRY CONFIRMED"
-    },
-    "XRP_USDT": {
-      "direction": "SELL",
-      "entry": 0.7951,
-      "stop": 0.7988,
-      "targets": [
-        0.7896,
-        0.7878,
-        0.7841
-      ],
-      "score": 100,
-      "atr": 0.0024257047704465875,
-      "rsi": 45.05229945998576,
-      "adx": 11.240276732553983,
-      "candle_id": "2026-12-10T19:10:00+00:00",
-      "created_at": "2026-12-10T19:17:44.656183+00:00",
       "tp1_hit": true,
-      "tp2_hit": false,
-      "last_status": "TP1 HIT"
+      "tp2_hit": true,
+      "last_status": "TP2 HIT"
     }
   },
   "last_no_signal_update": "2026-12-10T20:45:52.421665+00:00",
