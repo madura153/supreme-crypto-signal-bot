@@ -52,28 +52,66 @@
     "last_status": "ENTRY CONFIRMED"
   },
   "active_signals": {
-    "ETH_USDT": {
+    "BTC_USDT": {
       "direction": "SELL",
-      "entry": 1466.93,
-      "stop": 1473.82,
+      "entry": 46619.3,
+      "stop": 46797.5,
       "targets": [
-        1456.59,
-        1453.15,
-        1446.26
+        46352.1,
+        46263.0,
+        46084.9
       ],
       "score": 100,
-      "atr": 4.592861723242777,
-      "rsi": 49.93770021604627,
-      "adx": 17.283008372456283,
-      "candle_id": "2026-12-10T19:10:00+00:00",
-      "created_at": "2026-12-10T19:17:40.587304+00:00",
-      "tp1_hit": true,
-      "tp2_hit": true,
-      "last_status": "TP2 HIT"
+      "atr": 118.7411961425396,
+      "rsi": 39.19077787672286,
+      "adx": 16.265771684922303,
+      "candle_id": "2026-12-11T05:35:00+00:00",
+      "created_at": "2026-12-11T05:40:46.046378+00:00",
+      "tp1_hit": false,
+      "tp2_hit": false,
+      "last_status": "ENTRY CONFIRMED"
+    },
+    "ETH_USDT": {
+      "direction": "SELL",
+      "entry": 1445.2,
+      "stop": 1450.53,
+      "targets": [
+        1437.2,
+        1434.54,
+        1429.21
+      ],
+      "score": 100,
+      "atr": 3.5526075994543946,
+      "rsi": 35.00105637964509,
+      "adx": 13.625364265317227,
+      "candle_id": "2026-12-11T05:35:00+00:00",
+      "created_at": "2026-12-11T05:40:50.333490+00:00",
+      "tp1_hit": false,
+      "tp2_hit": false,
+      "last_status": "ENTRY CONFIRMED"
+    },
+    "XRP_USDT": {
+      "direction": "SELL",
+      "entry": 0.7816,
+      "stop": 0.7842,
+      "targets": [
+        0.7777,
+        0.7764,
+        0.7738
+      ],
+      "score": 100,
+      "atr": 0.0017205196456525108,
+      "rsi": 46.7275859774036,
+      "adx": 18.685522870607635,
+      "candle_id": "2026-12-11T05:35:00+00:00",
+      "created_at": "2026-12-11T05:40:54.366247+00:00",
+      "tp1_hit": false,
+      "tp2_hit": false,
+      "last_status": "ENTRY CONFIRMED"
     }
   },
   "last_no_signal_update": "2026-12-11T04:01:09.763688+00:00",
-  "BTC_USDT_last_signal": "2026-12-10T14:30:00+00:00",
-  "ETH_USDT_last_signal": "2026-12-10T19:10:00+00:00",
-  "XRP_USDT_last_signal": "2026-12-10T19:10:00+00:00"
+  "BTC_USDT_last_signal": "2026-12-11T05:35:00+00:00",
+  "ETH_USDT_last_signal": "2026-12-11T05:35:00+00:00",
+  "XRP_USDT_last_signal": "2026-12-11T05:35:00+00:00"
 }
