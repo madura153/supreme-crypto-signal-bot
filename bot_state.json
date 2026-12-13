@@ -51,9 +51,29 @@
     "tp2_hit": false,
     "last_status": "ENTRY CONFIRMED"
   },
-  "active_signals": {},
+  "active_signals": {
+    "XRP_USDT": {
+      "direction": "BUY",
+      "entry": 0.7912,
+      "stop": 0.7893,
+      "targets": [
+        0.7941,
+        0.795,
+        0.7969
+      ],
+      "score": 100,
+      "atr": 0.0012477217861258374,
+      "rsi": 64.7529848807491,
+      "adx": 22.991473352743476,
+      "candle_id": "2026-12-13T20:35:00+00:00",
+      "created_at": "2026-12-13T20:43:56.183830+00:00",
+      "tp1_hit": false,
+      "tp2_hit": false,
+      "last_status": "ENTRY CONFIRMED"
+    }
+  },
   "last_no_signal_update": "2026-12-13T19:52:02.407641+00:00",
   "BTC_USDT_last_signal": "2026-12-12T20:15:00+00:00",
   "ETH_USDT_last_signal": "2026-12-12T14:45:00+00:00",
-  "XRP_USDT_last_signal": "2026-12-13T15:10:00+00:00"
+  "XRP_USDT_last_signal": "2026-12-13T20:35:00+00:00"
 }
