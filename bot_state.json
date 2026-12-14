@@ -51,9 +51,67 @@
     "tp2_hit": false,
     "last_status": "ENTRY CONFIRMED"
   },
-  "active_signals": {},
+  "active_signals": {
+    "BTC_USDT": {
+      "direction": "SELL",
+      "entry": 46580.5,
+      "stop": 46834.1,
+      "targets": [
+        46200.1,
+        46073.3,
+        45819.7
+      ],
+      "score": 100,
+      "atr": 169.05938333647677,
+      "rsi": 33.438726227841485,
+      "adx": 17.775972680521132,
+      "candle_id": "2026-12-14T16:45:00+00:00",
+      "created_at": "2026-12-14T16:53:02.861535+00:00",
+      "tp1_hit": false,
+      "tp2_hit": false,
+      "last_status": "ENTRY CONFIRMED"
+    },
+    "ETH_USDT": {
+      "direction": "SELL",
+      "entry": 1438.47,
+      "stop": 1447.02,
+      "targets": [
+        1425.65,
+        1421.38,
+        1412.83
+      ],
+      "score": 100,
+      "atr": 5.696016084487425,
+      "rsi": 28.308395901110217,
+      "adx": 20.498564968977814,
+      "candle_id": "2026-12-14T16:45:00+00:00",
+      "created_at": "2026-12-14T16:53:07.207192+00:00",
+      "tp1_hit": false,
+      "tp2_hit": false,
+      "last_status": "ENTRY CONFIRMED"
+    },
+    "XRP_USDT": {
+      "direction": "SELL",
+      "entry": 0.762,
+      "stop": 0.7659,
+      "targets": [
+        0.7562,
+        0.7543,
+        0.7504
+      ],
+      "score": 100,
+      "atr": 0.0025617623677208537,
+      "rsi": 24.402360416298933,
+      "adx": 20.296679511523685,
+      "candle_id": "2026-12-14T16:45:00+00:00",
+      "created_at": "2026-12-14T16:53:11.078396+00:00",
+      "tp1_hit": false,
+      "tp2_hit": false,
+      "last_status": "ENTRY CONFIRMED"
+    }
+  },
   "last_no_signal_update": "2026-12-14T13:11:45.351887+00:00",
-  "BTC_USDT_last_signal": "2026-12-13T23:40:00+00:00",
-  "ETH_USDT_last_signal": "2026-12-12T14:45:00+00:00",
-  "XRP_USDT_last_signal": "2026-12-14T11:15:00+00:00"
+  "BTC_USDT_last_signal": "2026-12-14T16:45:00+00:00",
+  "ETH_USDT_last_signal": "2026-12-14T16:45:00+00:00",
+  "XRP_USDT_last_signal": "2026-12-14T16:45:00+00:00"
 }
