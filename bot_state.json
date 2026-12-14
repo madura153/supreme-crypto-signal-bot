@@ -86,12 +86,12 @@
       "adx": 20.498564968977814,
       "candle_id": "2026-12-14T16:45:00+00:00",
       "created_at": "2026-12-14T16:53:07.207192+00:00",
-      "tp1_hit": false,
+      "tp1_hit": true,
       "tp2_hit": false,
-      "last_status": "ENTRY CONFIRMED"
+      "last_status": "TP1 HIT"
     }
   },
-  "last_no_signal_update": "2026-12-14T18:09:21.081053+00:00",
+  "last_no_signal_update": "2026-12-14T21:59:48.209258+00:00",
   "BTC_USDT_last_signal": "2026-12-14T16:45:00+00:00",
   "ETH_USDT_last_signal": "2026-12-14T16:45:00+00:00",
   "XRP_USDT_last_signal": "2026-12-14T16:45:00+00:00"
