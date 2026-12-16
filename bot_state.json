@@ -67,28 +67,9 @@
       "adx": 19.54648809395806,
       "candle_id": "2026-12-16T13:40:00+00:00",
       "created_at": "2026-12-16T13:46:23.574865+00:00",
-      "tp1_hit": false,
+      "tp1_hit": true,
       "tp2_hit": false,
-      "last_status": "ENTRY CONFIRMED"
-    },
-    "ETH_USDT": {
-      "direction": "SELL",
-      "entry": 1367.38,
-      "stop": 1373.23,
-      "targets": [
-        1358.61,
-        1355.69,
-        1349.85
-      ],
-      "score": 100,
-      "atr": 3.8934399945358407,
-      "rsi": 35.757750580159154,
-      "adx": 17.802541205528954,
-      "candle_id": "2026-12-16T13:40:00+00:00",
-      "created_at": "2026-12-16T13:46:28.000912+00:00",
-      "tp1_hit": false,
-      "tp2_hit": false,
-      "last_status": "ENTRY CONFIRMED"
+      "last_status": "TP1 HIT"
     },
     "XRP_USDT": {
       "direction": "SELL",
@@ -110,7 +91,7 @@
       "last_status": "ENTRY CONFIRMED"
     }
   },
-  "last_no_signal_update": "2026-12-16T11:17:10.775320+00:00",
+  "last_no_signal_update": "2026-12-16T14:35:19.099418+00:00",
   "BTC_USDT_last_signal": "2026-12-16T13:40:00+00:00",
   "ETH_USDT_last_signal": "2026-12-16T13:40:00+00:00",
   "XRP_USDT_last_signal": "2026-12-16T13:40:00+00:00"
