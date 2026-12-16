@@ -51,9 +51,67 @@
     "tp2_hit": false,
     "last_status": "ENTRY CONFIRMED"
   },
-  "active_signals": {},
+  "active_signals": {
+    "BTC_USDT": {
+      "direction": "SELL",
+      "entry": 43791.8,
+      "stop": 44001.5,
+      "targets": [
+        43477.2,
+        43372.4,
+        43162.7
+      ],
+      "score": 100,
+      "atr": 139.7996591182023,
+      "rsi": 37.784628188421735,
+      "adx": 19.54648809395806,
+      "candle_id": "2026-12-16T13:40:00+00:00",
+      "created_at": "2026-12-16T13:46:23.574865+00:00",
+      "tp1_hit": false,
+      "tp2_hit": false,
+      "last_status": "ENTRY CONFIRMED"
+    },
+    "ETH_USDT": {
+      "direction": "SELL",
+      "entry": 1367.38,
+      "stop": 1373.23,
+      "targets": [
+        1358.61,
+        1355.69,
+        1349.85
+      ],
+      "score": 100,
+      "atr": 3.8934399945358407,
+      "rsi": 35.757750580159154,
+      "adx": 17.802541205528954,
+      "candle_id": "2026-12-16T13:40:00+00:00",
+      "created_at": "2026-12-16T13:46:28.000912+00:00",
+      "tp1_hit": false,
+      "tp2_hit": false,
+      "last_status": "ENTRY CONFIRMED"
+    },
+    "XRP_USDT": {
+      "direction": "SELL",
+      "entry": 0.7323,
+      "stop": 0.7352,
+      "targets": [
+        0.7279,
+        0.7265,
+        0.7236
+      ],
+      "score": 100,
+      "atr": 0.0019207704429306436,
+      "rsi": 33.08969633831188,
+      "adx": 11.266614567761899,
+      "candle_id": "2026-12-16T13:40:00+00:00",
+      "created_at": "2026-12-16T13:46:32.549455+00:00",
+      "tp1_hit": false,
+      "tp2_hit": false,
+      "last_status": "ENTRY CONFIRMED"
+    }
+  },
   "last_no_signal_update": "2026-12-16T11:17:10.775320+00:00",
-  "BTC_USDT_last_signal": "2026-12-16T06:20:00+00:00",
-  "ETH_USDT_last_signal": "2026-12-15T23:55:00+00:00",
-  "XRP_USDT_last_signal": "2026-12-16T05:40:00+00:00"
+  "BTC_USDT_last_signal": "2026-12-16T13:40:00+00:00",
+  "ETH_USDT_last_signal": "2026-12-16T13:40:00+00:00",
+  "XRP_USDT_last_signal": "2026-12-16T13:40:00+00:00"
 }
