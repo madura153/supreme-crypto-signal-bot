@@ -86,9 +86,9 @@
       "adx": 14.799478953205908,
       "candle_id": "2026-12-24T04:25:00+00:00",
       "created_at": "2026-12-24T04:31:43.493928+00:00",
-      "tp1_hit": false,
+      "tp1_hit": true,
       "tp2_hit": false,
-      "last_status": "ENTRY CONFIRMED"
+      "last_status": "TP1 HIT"
     },
     "XRP_USDT": {
       "direction": "BUY",
