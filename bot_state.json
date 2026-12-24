@@ -52,25 +52,6 @@
     "last_status": "ENTRY CONFIRMED"
   },
   "active_signals": {
-    "XRP_USDT": {
-      "direction": "BUY",
-      "entry": 0.7816,
-      "stop": 0.7788,
-      "targets": [
-        0.7858,
-        0.7871,
-        0.7899
-      ],
-      "score": 100,
-      "atr": 0.0018254751960419193,
-      "rsi": 75.7081122024497,
-      "adx": 25.644447401026895,
-      "candle_id": "2026-12-24T04:25:00+00:00",
-      "created_at": "2026-12-24T04:31:48.001823+00:00",
-      "tp1_hit": true,
-      "tp2_hit": true,
-      "last_status": "TP2 HIT"
-    },
     "BTC_USDT": {
       "direction": "BUY",
       "entry": 47815.3,
@@ -86,25 +67,25 @@
       "adx": 40.32842082022532,
       "candle_id": "2026-12-24T06:10:00+00:00",
       "created_at": "2026-12-24T06:18:49.562788+00:00",
-      "tp1_hit": false,
-      "tp2_hit": false,
-      "last_status": "ENTRY CONFIRMED"
+      "tp1_hit": true,
+      "tp2_hit": true,
+      "last_status": "TP2 HIT"
     },
     "ETH_USDT": {
       "direction": "BUY",
-      "entry": 1546.58,
-      "stop": 1541.3,
+      "entry": 1567.74,
+      "stop": 1560.59,
       "targets": [
-        1554.5,
-        1557.14,
-        1562.42
+        1578.47,
+        1582.04,
+        1589.19
       ],
       "score": 100,
-      "atr": 3.5180680916239675,
-      "rsi": 66.33928188112145,
-      "adx": 29.49868160093679,
-      "candle_id": "2026-12-24T06:10:00+00:00",
-      "created_at": "2026-12-24T06:18:53.875041+00:00",
+      "atr": 4.764797752332949,
+      "rsi": 76.16159538724384,
+      "adx": 41.58917660517413,
+      "candle_id": "2026-12-24T08:30:00+00:00",
+      "created_at": "2026-12-24T08:35:42.573512+00:00",
       "tp1_hit": false,
       "tp2_hit": false,
       "last_status": "ENTRY CONFIRMED"
@@ -112,6 +93,6 @@
   },
   "last_no_signal_update": "2026-12-24T07:36:22.869676+00:00",
   "BTC_USDT_last_signal": "2026-12-24T06:10:00+00:00",
-  "ETH_USDT_last_signal": "2026-12-24T06:10:00+00:00",
+  "ETH_USDT_last_signal": "2026-12-24T08:30:00+00:00",
   "XRP_USDT_last_signal": "2026-12-24T04:25:00+00:00"
 }
